@@ -54,7 +54,7 @@ Proyek ini sudah dilengkapi workflow otomatis di `.github/workflows/build-androi
 Prasyarat: **Node.js 20+** (opsional: `ffmpeg` dan `yt-dlp` terpasang di `PATH` sistem untuk server downloader).
 
 ```bash
-npm install
+npm install --legacy-peer-deps
 npm run dev
 ```
 
@@ -73,7 +73,7 @@ Prasyarat:
 Langkah build:
 ```bash
 # 1. Install dependensi web
-npm install
+npm install --legacy-peer-deps
 
 # 2. Inisialisasi folder proyek Android (sekali saja)
 npx --yes @tauri-apps/cli@^2 android init
