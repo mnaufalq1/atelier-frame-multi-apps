@@ -1,0 +1,9 @@
+[default]
+description = "Default permissions for Atelier Frame native Android & Desktop media commands"
+permissions = [
+  "allow-get-engine-status",
+  "allow-inspect-media",
+  "allow-download-universal-mp4",
+  "allow-convert-video",
+  "allow-update-extractor"
+]

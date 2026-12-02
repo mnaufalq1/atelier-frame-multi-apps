@@ -1,0 +1,176 @@
+export type ToolId =
+  | "dashboard"
+  | "photo-hd"
+  | "bg-eraser"
+  | "photo-studio"
+  | "photo-convert"
+  | "wa-sticker"
+  | "video-studio"
+  | "video-convert"
+  | "video-downloader"
+  | "pdf-maker"
+  | "file-optimizer"
+  | "settings";
+
+export type ToolCategory = "photo" | "video" | "docs";
+
+export type SocialPlatform =
+  | "auto"
+  | "youtube"
+  | "tiktok"
+  | "instagram"
+  | "facebook"
+  | "pinterest"
+  | "direct";
+
+export interface DeviceTelemetry {
+  osName: string;
+  arch: string;
+  deviceType: "Desktop" | "Mobile" | "Tablet";
+  cpuCores: number;
+  ramLabel: string;
+  gpuRenderer: string;
+  screenResolution: string;
+  viewportSize: string;
+  pixelRatio: number;
+  touchPoints: number;
+  online: boolean;
+  connectionLabel: string;
+  language: string;
+  runtimeMode: "tauri" | "preview";
+  runtimeLabel: string;
+  hasFfmpeg: boolean;
+  hasYtdlp: boolean;
+}
+
+export interface StudioToolMeta {
+  id: ToolId;
+  name: string;
+  shortDesc: string;
+  category: ToolCategory;
+  accepts: string;
+  supportsPreview: boolean;
+}
+
+export interface WorkspaceMedia {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  kind: "image" | "video" | "pdf";
+}
+
+export interface StudioSettings {
+  geminiApiKey: string;
+  preferredTextModel: "gemini-4-hydrogen" | "gemini-4-neon";
+  preferredImageModel: "gemini-3.1-flash-lite-image" | "gemini-nano-banana-2.1";
+  defaultImageFormat: "png" | "jpeg" | "webp";
+  defaultQuality: number;
+}
+
+export interface ExportJob {
+  id: string;
+  toolId: ToolId;
+  toolName: string;
+  fileName: string;
+  mimeType: string;
+  originalBytes: number;
+  outputBytes: number;
+  dataUrl: string;
+  createdAt: number;
+}
+
+export interface AiAnalysisResult {
+  recommendedTool?: ToolId;
+  headline?: string;
+  summary?: string;
+  extractedText?: string;
+  suggestedAdjustments?: {
+    exposure?: number;
+    contrast?: number;
+    saturation?: number;
+    warmth?: number;
+    sharpness?: number;
+    quality?: number;
+  };
+}
+
+export interface PhotoGradeState {
+  exposure: number;
+  contrast: number;
+  highlights: number;
+  shadows: number;
+  saturation: number;
+  warmth: number;
+  vignette: number;
+  sharpness: number;
+  lut: "none" | "portra" | "silver" | "cine" | "fuji" | "editorial";
+  rotation: 0 | 90 | 180 | 270;
+  flipH: boolean;
+  flipV: boolean;
+  aspectCrop: "free" | "1:1" | "4:3" | "16:9" | "3:4" | "9:16";
+}
+
+export interface StickerItem {
+  id: string;
+  name: string;
+  previewDataUrl: string;
+  blob: Blob;
+  sizeBytes: number;
+}
+
+export interface PdfPageDraft {
+  id: string;
+  name: string;
+  kind: "image" | "pdf";
+  dataUrl: string;
+  rotation: 0 | 90 | 180 | 270;
+  width?: number;
+  height?: number;
+  pdfBytes?: ArrayBuffer;
+  pageCount?: number;
+}
+
+export interface InspectedVideoStream {
+  label: string;
+  format: string;
+  quality: string;
+  sizeBytes: number | null;
+  downloadUrl: string;
+  mimeType: string;
+  mode?: "video" | "audio" | "image";
+  maxHeight?: number;
+  isAudioOnly?: boolean;
+  isImage?: boolean;
+  isHls?: boolean;
+}
+
+export interface InspectedVideoInfo {
+  platform: SocialPlatform;
+  title: string;
+  author?: string;
+  durationSec?: number;
+  sourceHost: string;
+  thumbnailUrl: string | null;
+  isDirectStream: boolean;
+  engine?: "yt-dlp" | "extractor" | "piped" | "invidious";
+  note?: string;
+  blockedReason?: string;
+  streams: InspectedVideoStream[];
+}
+
+export interface MediaDownloadJobStatus {
+  id: string;
+  status: "queued" | "extracting" | "encoding" | "verifying" | "ready" | "error";
+  progressPct: number;
+  stageMessage: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes?: number;
+  codecSummary?: string;
+  errorMessage?: string;
+}

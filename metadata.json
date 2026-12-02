@@ -1,0 +1,6 @@
+{
+  "name": "Atelier Frame",
+  "description": "Cross-platform desktop and mobile media studio powered by React, TypeScript, Tauri 2, and Rust—featuring Photo HD, Background Eraser, Photo/Video Converters, WhatsApp Sticker Maker, PDF Maker, Video Downloader, Photo/Video Studios, File Optimizer, and Gemini AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

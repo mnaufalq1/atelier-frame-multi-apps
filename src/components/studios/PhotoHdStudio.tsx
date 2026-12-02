@@ -1,0 +1,328 @@
+import React, { useEffect, useState } from "react";
+import { Download, Sparkles, Loader2, RefreshCw, ArrowRight } from "lucide-react";
+import { MediaDropPrompt } from "../MediaDropPrompt";
+import { SplitCompareCanvas } from "../SplitCompareCanvas";
+import { renderPhotoHdPreview } from "../../services/imageEngine";
+import { formatBytes, requestAiImageEdit, triggerFileDownload } from "../../services/runtimeBridge";
+import { ExportJob, ToolId, WorkspaceMedia } from "../../types/studio";
+
+interface PhotoHdStudioProps {
+  media: WorkspaceMedia | null;
+  onMediaChange: (m: WorkspaceMedia | null) => void;
+  onExportComplete: (job: ExportJob) => void;
+  onSendToTool: (tool: ToolId, m: WorkspaceMedia) => void;
+}
+
+export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
+  media,
+  onMediaChange,
+  onExportComplete,
+  onSendToTool,
+}) => {
+  const [scale, setScale] = useState<1 | 2 | 4>(2);
+  const [sharpness, setSharpness] = useState(38);
+  const [denoise, setDenoise] = useState(18);
+  const [clarity, setClarity] = useState(16);
+  const [aiSize, setAiSize] = useState<"1K" | "2K" | "4K">("2K");
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [aiUrl, setAiUrl] = useState<string | null>(null);
+  const [outDims, setOutDims] = useState<{ w: number; h: number; bytes: number }>({ w: 0, h: 0, bytes: 0 });
+  const [rendering, setRendering] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAiUrl(null);
+    setError(null);
+  }, [media?.id]);
+
+  useEffect(() => {
+    if (!media || media.kind !== "image") return;
+    if (aiUrl) return;
+    let cancelled = false;
+    setRendering(true);
+    const timer = setTimeout(() => {
+      void renderPhotoHdPreview({
+        src: media.dataUrl,
+        scale,
+        sharpness,
+        denoise,
+        clarity,
+      })
+        .then((res) => {
+          if (cancelled) return;
+          setPreviewUrl(res.dataUrl);
+          setOutDims({ w: res.width, h: res.height, bytes: res.estimatedBytes });
+        })
+        .catch((err) => {
+          if (!cancelled) setError(err instanceof Error ? err.message : "Preview render failed.");
+        })
+        .finally(() => {
+          if (!cancelled) setRendering(false);
+        });
+    }, 120);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [media, scale, sharpness, denoise, clarity, aiUrl]);
+
+  if (!media || media.kind !== "image") {
+    return (
+      <MediaDropPrompt
+        mode="image"
+        title="Photo HD & AI Upscaler"
+        description="Upscale portraits, product shots, or compressed photos 2x–4x with crisp edge sharpening, denoise, and optional Gemini AI restoration."
+        onMediaLoaded={onMediaChange}
+      />
+    );
+  }
+
+  const handleAiRestore = async () => {
+    setAiLoading(true);
+    setError(null);
+    try {
+      const res = await requestAiImageEdit({
+        mode: "photo-hd",
+        imageBase64: media.dataUrl,
+        mimeType: media.mimeType,
+        imageSize: aiSize,
+      });
+      setAiUrl(res.imageDataUrl);
+      setPreviewUrl(res.imageDataUrl);
+      setOutDims({
+        w: (media.width || 1024) * scale,
+        h: (media.height || 1024) * scale,
+        bytes: Math.round((res.imageDataUrl.length * 3) / 4),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "AI HD restore failed.");
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleExport = async () => {
+    const finalUrl = aiUrl || previewUrl;
+    if (!finalUrl) return;
+    const base = media.name.replace(/\.[^/.]+$/, "");
+    const fileName = `${base}_${scale}x_hd.png`;
+    triggerFileDownload(finalUrl, fileName);
+    onExportComplete({
+      id: `job-${Date.now()}`,
+      toolId: "photo-hd",
+      toolName: "Photo HD",
+      fileName,
+      mimeType: "image/png",
+      originalBytes: media.sizeBytes,
+      outputBytes: outDims.bytes || media.sizeBytes,
+      dataUrl: finalUrl,
+      createdAt: Date.now(),
+    });
+  };
+
+  const handleHandoff = (target: ToolId) => {
+    const url = aiUrl || previewUrl || media.dataUrl;
+    onSendToTool(target, {
+      ...media,
+      id: `hd-${Date.now()}`,
+      dataUrl: url,
+      width: outDims.w || media.width,
+      height: outDims.h || media.height,
+      sizeBytes: outDims.bytes || media.sizeBytes,
+    });
+  };
+
+  return (
+    <div className="flex-1 flex flex-col lg:flex-row min-h-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-[380px]">
+        <SplitCompareCanvas
+          beforeSrc={media.dataUrl}
+          afterSrc={aiUrl || previewUrl}
+          beforeLabel={`Original (${media.width ?? "?"}×${media.height ?? "?"})`}
+          afterLabel={aiUrl ? "AI HD Restored" : `${scale}x Crisp Preview`}
+          footerMeta={`Predicted: ${outDims.w}×${outDims.h} px · PNG · ~${formatBytes(outDims.bytes)}`}
+        />
+      </div>
+
+      {/* Inspector Rail */}
+      <aside className="w-full lg:w-[320px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#2A2E35] bg-[#181A1E] p-4 space-y-5 overflow-y-auto">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="font-display text-base font-semibold text-[#F2F0EB]">Photo HD Controls</h2>
+            <p className="text-xs text-[#8E939E] truncate max-w-[180px]">{media.name}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onMediaChange(null)}
+            className="min-h-[36px] px-2.5 rounded-md border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1"
+          >
+            <RefreshCw className="w-3 h-3" />
+            Replace
+          </button>
+        </div>
+
+        {/* Scale Selector */}
+        <div className="space-y-2">
+          <div className="text-xs font-medium text-[#F2F0EB]">Upscale Factor</div>
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[#111214] border border-[#2A2E35]">
+            {([1, 2, 4] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => {
+                  setAiUrl(null);
+                  setScale(s);
+                }}
+                className={`min-h-[38px] rounded-md text-xs font-semibold font-mono-tabular transition-colors ${
+                  scale === s && !aiUrl ? "bg-[#E85D2A] text-[#111214]" : "text-[#8E939E] hover:text-[#F2F0EB]"
+                }`}
+              >
+                {s}x
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Crisp Sliders */}
+        <div className="space-y-3.5">
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-[#8E939E]">Edge Sharpness</span>
+              <span className="font-mono-tabular text-[#F2F0EB]">{sharpness}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={sharpness}
+              onChange={(e) => {
+                setAiUrl(null);
+                setSharpness(Number(e.target.value));
+              }}
+              className="w-full accent-[#E85D2A] h-9"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-[#8E939E]">Artifact Denoise</span>
+              <span className="font-mono-tabular text-[#F2F0EB]">{denoise}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={denoise}
+              onChange={(e) => {
+                setAiUrl(null);
+                setDenoise(Number(e.target.value));
+              }}
+              className="w-full accent-[#E85D2A] h-9"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-[#8E939E]">Micro-Contrast Clarity</span>
+              <span className="font-mono-tabular text-[#F2F0EB]">{clarity}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={clarity}
+              onChange={(e) => {
+                setAiUrl(null);
+                setClarity(Number(e.target.value));
+              }}
+              className="w-full accent-[#E85D2A] h-9"
+            />
+          </div>
+        </div>
+
+        {/* AI Detail Restoration */}
+        <div className="pt-3 border-t border-[#2A2E35] space-y-2.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-[#F2F0EB] flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-[#E85D2A]" />
+              Gemini AI Detail Restore
+            </span>
+            <select
+              value={aiSize}
+              onChange={(e) => setAiSize(e.target.value as "1K" | "2K" | "4K")}
+              className="bg-[#111214] border border-[#2A2E35] rounded px-2 py-1 text-[11px] font-mono-tabular text-[#F2F0EB]"
+            >
+              <option value="1K">1K</option>
+              <option value="2K">2K</option>
+              <option value="4K">4K</option>
+            </select>
+          </div>
+          <button
+            type="button"
+            disabled={aiLoading}
+            onClick={() => void handleAiRestore()}
+            className="w-full min-h-[44px] rounded-lg border border-[#E85D2A]/60 bg-[#E85D2A]/10 hover:bg-[#E85D2A]/20 text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-2 transition-colors"
+          >
+            {aiLoading ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin text-[#E85D2A]" />
+                Restoring Details...
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-3.5 h-3.5 text-[#E85D2A]" />
+                Preview AI HD Restoration
+              </>
+            )}
+          </button>
+          {aiUrl && (
+            <button
+              type="button"
+              onClick={() => setAiUrl(null)}
+              className="w-full text-xs text-[#8E939E] hover:text-[#F2F0EB] underline"
+            >
+              Revert to Local Crisp Engine
+            </button>
+          )}
+        </div>
+
+        {error && <div className="p-2.5 rounded-lg bg-[#DC3E3E]/15 border border-[#DC3E3E]/40 text-xs text-[#F2F0EB]">{error}</div>}
+
+        {/* Cross-tool handoff */}
+        <div className="pt-3 border-t border-[#2A2E35] space-y-2">
+          <div className="text-[11px] text-[#8E939E]">Send Preview To</div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => handleHandoff("bg-eraser")}
+              className="min-h-[38px] px-2.5 rounded-lg bg-[#111214] border border-[#2A2E35] hover:border-[#3D434E] text-xs text-[#F2F0EB] flex items-center justify-between"
+            >
+              <span>BG Eraser</span>
+              <ArrowRight className="w-3 h-3 text-[#8E939E]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleHandoff("photo-studio")}
+              className="min-h-[38px] px-2.5 rounded-lg bg-[#111214] border border-[#2A2E35] hover:border-[#3D434E] text-xs text-[#F2F0EB] flex items-center justify-between"
+            >
+              <span>Photo Studio</span>
+              <ArrowRight className="w-3 h-3 text-[#8E939E]" />
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={rendering || !previewUrl}
+          onClick={() => void handleExport()}
+          className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
+        >
+          {rendering ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+          Export HD PNG
+        </button>
+      </aside>
+    </div>
+  );
+};

@@ -1,0 +1,384 @@
+package com.atelierframe.media
+
+import android.app.Activity
+import android.content.ContentValues
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.webkit.WebView
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import com.yausername.aria2c.Aria2c
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+@InvokeArg
+class InspectMediaArgs {
+    lateinit var url: String
+    var cookiesTxt: String? = null
+}
+
+@InvokeArg
+class DownloadMediaArgs {
+    lateinit var url: String
+    var mode: String = "video"
+    var maxHeight: Int? = null
+    var title: String? = null
+    var outputDir: String? = null
+    var cookiesTxt: String? = null
+}
+
+@InvokeArg
+class ConvertVideoArgs {
+    lateinit var inputPath: String
+    lateinit var outputPath: String
+    var args: List<String> = emptyList()
+}
+
+@TauriPlugin
+class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var initialized = false
+
+    override fun load(webView: WebView) {
+        super.load(webView)
+        scope.launch {
+            runCatching { ensureInitialized() }
+        }
+    }
+
+    @Synchronized
+    private fun ensureInitialized() {
+        if (initialized) return
+        val app = activity.application
+        YoutubeDL.getInstance().init(app)
+        FFmpeg.getInstance().init(app)
+        runCatching { Aria2c.getInstance().init(app) }
+        initialized = true
+    }
+
+    private fun writeTempCookies(cookiesTxt: String?): File? {
+        val trimmed = cookiesTxt?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val file = File(activity.cacheDir, "atelier_cookies_${UUID.randomUUID()}.txt")
+        file.writeText(trimmed)
+        return file
+    }
+
+    private fun saveFileToPublicMediaStore(sourceFile: File, fileName: String, mimeType: String, isAudio: Boolean): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val subDir = if (isAudio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES
+            val targetDir = File(Environment.getExternalStoragePublicDirectory(subDir), "AtelierFrame")
+            targetDir.mkdirs()
+            val dest = File(targetDir, fileName)
+            sourceFile.copyTo(dest, overwrite = true)
+            return dest.absolutePath
+        }
+
+        val resolver = activity.contentResolver
+        val collection = if (isAudio) {
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        } else {
+            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        }
+        val relativeDir = if (isAudio) "${Environment.DIRECTORY_MUSIC}/AtelierFrame" else "${Environment.DIRECTORY_MOVIES}/AtelierFrame"
+
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativeDir)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+
+        val uri = resolver.insert(collection, values) ?: return null
+        resolver.openOutputStream(uri)?.use { out ->
+            sourceFile.inputStream().use { input ->
+                input.copyTo(out)
+            }
+        }
+        values.clear()
+        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        return uri.toString()
+    }
+
+    @Command
+    fun getEngineStatus(invoke: Invoke) {
+        scope.launch {
+            try {
+                ensureInitialized()
+                val version = runCatching { YoutubeDL.getInstance().version(activity.application) }.getOrNull()
+                val ret = JSObject().apply {
+                    put("initialized", true)
+                    put("hasYtdlp", true)
+                    put("hasFfmpeg", true)
+                    put("isAndroid", true)
+                    put("ytdlpVersion", version)
+                }
+                invoke.resolve(ret)
+            } catch (e: Exception) {
+                val ret = JSObject().apply {
+                    put("initialized", false)
+                    put("hasYtdlp", false)
+                    put("hasFfmpeg", false)
+                    put("isAndroid", true)
+                    put("ytdlpVersion", JSONObject.NULL)
+                }
+                invoke.resolve(ret)
+            }
+        }
+    }
+
+    @Command
+    fun inspectMedia(invoke: Invoke) {
+        val args = invoke.parseArgs(InspectMediaArgs::class.java)
+        scope.launch {
+            var cookieFile: File? = null
+            try {
+                ensureInitialized()
+                cookieFile = writeTempCookies(args.cookiesTxt)
+
+                val req = YoutubeDLRequest(args.url).apply {
+                    addOption("--dump-single-json")
+                    addOption("--no-warnings")
+                    addOption("--no-playlist")
+                    if (cookieFile != null) {
+                        addOption("--cookies", cookieFile.absolutePath)
+                    }
+                }
+
+                val response = YoutubeDL.getInstance().execute(req)
+                val json = JSONObject(response.out)
+                val title = json.optString("title", "Media Clip")
+                val author = json.optString("uploader").ifEmpty { json.optString("channel") }.ifEmpty { null }
+                val durationSec = if (json.has("duration") && !json.isNull("duration")) json.optDouble("duration") else null
+                val sourceHost = json.optString("webpage_url_domain", "social")
+                val thumbnailUrl = json.optString("thumbnail").ifEmpty { null }
+
+                val formats = json.optJSONArray("formats")
+                val heights = sortedSetOf(compareByDescending<Int> { it })
+                var previewUrl = args.url
+
+                if (formats != null) {
+                    for (i in 0 until formats.length()) {
+                        val fmt = formats.optJSONObject(i) ?: continue
+                        val vc = fmt.optString("vcodec", "none")
+                        val ac = fmt.optString("acodec", "none")
+                        val fUrl = fmt.optString("url")
+                        val h = fmt.optInt("height", 0)
+                        if (vc != "none" && h in 144..1080) {
+                            heights.add(h)
+                        }
+                        if (fUrl.isNotEmpty() && vc != "none" && ac != "none") {
+                            previewUrl = fUrl
+                        }
+                    }
+                }
+
+                val streams = JSArray()
+                if (heights.isNotEmpty()) {
+                    heights.take(3).forEach { h ->
+                        streams.put(JSObject().apply {
+                            put("label", "Universal MP4 (${h}p · All Devices)")
+                            put("format", "MP4")
+                            put("quality", "${h}p")
+                            put("maxHeight", h)
+                            put("mode", "video")
+                            put("sizeBytes", JSONObject.NULL)
+                            put("downloadUrl", previewUrl)
+                            put("mimeType", "video/mp4")
+                            put("isAudioOnly", false)
+                            put("isImage", false)
+                        })
+                    }
+                } else {
+                    streams.put(JSObject().apply {
+                        put("label", "Universal MP4 (Best Quality · All Devices)")
+                        put("format", "MP4")
+                        put("quality", "Best")
+                        put("mode", "video")
+                        put("sizeBytes", JSONObject.NULL)
+                        put("downloadUrl", previewUrl)
+                        put("mimeType", "video/mp4")
+                        put("isAudioOnly", false)
+                        put("isImage", false)
+                    })
+                }
+
+                streams.put(JSObject().apply {
+                    put("label", "Audio Only (MP3 192kbps)")
+                    put("format", "MP3")
+                    put("quality", "192k")
+                    put("mode", "audio")
+                    put("sizeBytes", JSONObject.NULL)
+                    put("downloadUrl", previewUrl)
+                    put("mimeType", "audio/mpeg")
+                    put("isAudioOnly", true)
+                    put("isImage", false)
+                })
+
+                if (thumbnailUrl != null) {
+                    streams.put(JSObject().apply {
+                        put("label", "Cover Thumbnail (JPG)")
+                        put("format", "JPG")
+                        put("quality", "Cover")
+                        put("mode", "image")
+                        put("sizeBytes", JSONObject.NULL)
+                        put("downloadUrl", thumbnailUrl)
+                        put("mimeType", "image/jpeg")
+                        put("isAudioOnly", false)
+                        put("isImage", true)
+                    })
+                }
+
+                val ret = JSObject().apply {
+                    put("title", title)
+                    put("author", author)
+                    put("durationSec", durationSec)
+                    put("sourceHost", sourceHost)
+                    put("thumbnailUrl", thumbnailUrl)
+                    put("streams", streams)
+                }
+                invoke.resolve(ret)
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "Failed to inspect media on device.")
+            } finally {
+                cookieFile?.delete()
+            }
+        }
+    }
+
+    @Command
+    fun downloadUniversalMp4(invoke: Invoke) {
+        val args = invoke.parseArgs(DownloadMediaArgs::class.java)
+        scope.launch {
+            var cookieFile: File? = null
+            val workDir = File(activity.cacheDir, "atelier_dl_${UUID.randomUUID()}").apply { mkdirs() }
+            try {
+                ensureInitialized()
+                cookieFile = writeTempCookies(args.cookiesTxt)
+
+                val isAudio = args.mode == "audio"
+                val template = "${workDir.absolutePath}/%(title).60s.%(ext)s"
+
+                val req = YoutubeDLRequest(args.url).apply {
+                    addOption("--no-warnings")
+                    addOption("--no-playlist")
+                    if (cookieFile != null) {
+                        addOption("--cookies", cookieFile.absolutePath)
+                    }
+                    if (isAudio) {
+                        addOption("-f", "bestaudio/best")
+                        addOption("-x")
+                        addOption("--audio-format", "mp3")
+                        addOption("--audio-quality", "192K")
+                    } else {
+                        val h = args.maxHeight ?: 1080
+                        addOption("-f", "bv*[height<=$h]+ba/b[height<=$h]/bv*+ba/b")
+                        addOption("--merge-output-format", "mp4")
+                        addOption("--remux-video", "mp4")
+                        addOption(
+                            "--postprocessor-args",
+                            "ffmpeg:-c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart"
+                        )
+                    }
+                    addOption("--print", "after_move:filepath")
+                    addOption("-o", template)
+                }
+
+                val res = YoutubeDL.getInstance().execute(req)
+                val savedLocalPath = res.out.lines().lastOrNull { it.trim().isNotEmpty() }?.trim()
+                val outFile = if (!savedLocalPath.isNullOrEmpty()) File(savedLocalPath) else workDir.listFiles()?.firstOrNull()
+
+                if (outFile == null || !outFile.exists() || outFile.length() < 4096L) {
+                    invoke.reject("Downloaded file verification failed on device.")
+                    return@launch
+                }
+
+                val mimeType = if (isAudio) "audio/mpeg" else "video/mp4"
+                val galleryUri = runCatching {
+                    saveFileToPublicMediaStore(outFile, outFile.name, mimeType, isAudio)
+                }.getOrNull()
+
+                val ret = JSObject().apply {
+                    put("filePath", galleryUri ?: outFile.absolutePath)
+                    put("fileName", outFile.name)
+                    put("fileSizeBytes", outFile.length())
+                    put("mimeType", mimeType)
+                    put("savedToGallery", galleryUri != null)
+                }
+                invoke.resolve(ret)
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "Device download failed.")
+            } finally {
+                cookieFile?.delete()
+                workDir.deleteRecursively()
+            }
+        }
+    }
+
+    @Command
+    fun convertVideo(invoke: Invoke) {
+        val args = invoke.parseArgs(ConvertVideoArgs::class.java)
+        scope.launch {
+            try {
+                ensureInitialized()
+                val cmdArgs = mutableListOf("-y", "-i", args.inputPath)
+                cmdArgs.addAll(args.args)
+                cmdArgs.add(args.outputPath)
+
+                val out = FFmpeg.getInstance().execute(cmdArgs.toTypedArray())
+                val dest = File(args.outputPath)
+                if (!dest.exists() || dest.length() == 0L) {
+                    invoke.reject("Video conversion failed: ${out.err}")
+                    return@launch
+                }
+
+                val ret = JSObject().apply {
+                    put("outputPath", dest.absolutePath)
+                    put("fileSizeBytes", dest.length())
+                }
+                invoke.resolve(ret)
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "Video conversion failed.")
+            }
+        }
+    }
+
+    @Command
+    fun updateExtractor(invoke: Invoke) {
+        scope.launch {
+            try {
+                ensureInitialized()
+                val status = YoutubeDL.getInstance().updateYoutubeDL(
+                    activity.application,
+                    YoutubeDL.UpdateChannel._STABLE
+                )
+                val version = runCatching { YoutubeDL.getInstance().version(activity.application) }.getOrNull()
+                val ret = JSObject().apply {
+                    put("updated", status == YoutubeDL.UpdateStatus.DONE)
+                    put("status", status?.name ?: "ALREADY_UP_TO_DATE")
+                    put("version", version)
+                }
+                invoke.resolve(ret)
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "Could not update downloader database.")
+            }
+        }
+    }
+}

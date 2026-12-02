@@ -1,0 +1,15 @@
+[package]
+name = "tauri-plugin-atelier-media"
+version = "0.1.0"
+edition = "2021"
+description = "Tauri 2 Android/Desktop native media bridge for youtubedl-android and FFmpeg"
+links = "tauri-plugin-atelier-media"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+tauri = { version = "2" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
