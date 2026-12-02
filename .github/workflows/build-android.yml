@@ -109,7 +109,7 @@ jobs:
       - name: Initialize Tauri Android project
         run: |
           if [ ! -d "src-tauri/gen/android" ]; then
-            npx --yes @tauri-apps/cli@^2 android init --ci
+            npm run tauri -- android init --ci
           fi
 
       - name: Configure Android Gradle for youtubedl-android
@@ -177,8 +177,8 @@ jobs:
           if [ "$TARGET_ABI" != "all" ]; then
             ARGS="$ARGS --target $TARGET_ABI"
           fi
-          echo "Running: npx --yes @tauri-apps/cli@^2 android build $ARGS"
-          npx --yes @tauri-apps/cli@^2 android build $ARGS
+          echo "Running: npm run tauri -- android build $ARGS"
+          npm run tauri -- android build $ARGS
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v6
