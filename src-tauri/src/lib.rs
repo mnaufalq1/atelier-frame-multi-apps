@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Cursor;
 use std::path::PathBuf;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::process::Command;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_atelier_media::AtelierMediaExt;
@@ -48,20 +49,13 @@ fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("atelier_settings.json"))
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn check_binary(cmd: &str) -> bool {
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    {
-        let _ = cmd;
-        return false;
-    }
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        Command::new(cmd)
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }
+    Command::new(cmd)
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 #[tauri::command]
