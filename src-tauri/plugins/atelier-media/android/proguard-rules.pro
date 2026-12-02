@@ -1,0 +1,3 @@
+-keep class com.atelierframe.media.** { *; }
+-keep class com.yausername.** { *; }
+-dontwarn com.yausername.**

@@ -60,7 +60,7 @@ jobs:
           node-version: "22"
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: "temurin"
           java-version: "17"
@@ -85,7 +85,7 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
           NDK_DIR="$SDK_ROOT/ndk/27.2.12479018"
           if [ ! -d "$NDK_DIR" ]; then
             NDK_DIR=$(ls -d "$SDK_ROOT/ndk/"* | sort -V | tail -n 1)
@@ -112,7 +112,7 @@ jobs:
             npx --yes @tauri-apps/cli@^2 android init --ci
           fi
 
-      - name: Configure JitPack repository for youtubedl-android
+      - name: Configure Android Gradle for youtubedl-android
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -129,6 +129,7 @@ jobs:
               text = p.read_text(encoding="utf-8")
               if "jitpack.io" in text:
                   continue
+              is_settings = "settings.gradle" in rel
               repo_line = (
                   'maven { url = uri("https://jitpack.io") }'
                   if rel.endswith(".kts")
@@ -139,10 +140,29 @@ jobs:
                       "mavenCentral()",
                       f"mavenCentral()\n        {repo_line}",
                   )
-              else:
+                  p.write_text(text, encoding="utf-8")
+                  print(f"Updated {rel} with JitPack repository")
+              elif not is_settings:
                   text += f"\nallprojects {{\n    repositories {{\n        {repo_line}\n    }}\n}}\n"
-              p.write_text(text, encoding="utf-8")
-              print(f"Updated {rel} with JitPack repository")
+                  p.write_text(text, encoding="utf-8")
+                  print(f"Appended allprojects JitPack repository to {rel}")
+
+          for app_rel in [
+              "src-tauri/gen/android/app/build.gradle.kts",
+              "src-tauri/gen/android/app/build.gradle",
+          ]:
+              ap = Path(app_rel)
+              if not ap.exists():
+                  continue
+              text = ap.read_text(encoding="utf-8")
+              if "useLegacyPackaging" in text:
+                  continue
+              if app_rel.endswith(".kts"):
+                  text += "\nandroid {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n"
+              else:
+                  text += "\nandroid {\n    packaging {\n        jniLibs {\n            useLegacyPackaging true\n        }\n    }\n}\n"
+              ap.write_text(text, encoding="utf-8")
+              print(f"Enabled useLegacyPackaging in {app_rel}")
           PY
 
       - name: Build Android APK
@@ -161,7 +181,7 @@ jobs:
           npx --yes @tauri-apps/cli@^2 android build $ARGS
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: atelier-frame-android-apk
           path: |

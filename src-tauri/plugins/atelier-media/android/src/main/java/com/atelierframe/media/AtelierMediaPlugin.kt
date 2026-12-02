@@ -164,11 +164,20 @@ class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
 
                 val response = YoutubeDL.getInstance().execute(req)
                 val json = JSONObject(response.out)
-                val title = json.optString("title", "Media Clip")
-                val author = json.optString("uploader").ifEmpty { json.optString("channel") }.ifEmpty { null }
-                val durationSec = if (json.has("duration") && !json.isNull("duration")) json.optDouble("duration") else null
-                val sourceHost = json.optString("webpage_url_domain", "social")
-                val thumbnailUrl = json.optString("thumbnail").ifEmpty { null }
+                fun optClean(key: String): String? {
+                    if (json.isNull(key)) return null
+                    val v = json.optString(key, "").trim()
+                    return v.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                }
+                val title = optClean("title") ?: "Media Clip"
+                val author = optClean("uploader") ?: optClean("channel")
+                val durationSec = if (!json.isNull("duration")) {
+                    json.optDouble("duration").takeIf { !it.isNaN() && !it.isInfinite() }
+                } else {
+                    null
+                }
+                val sourceHost = optClean("webpage_url_domain") ?: "social"
+                val thumbnailUrl = optClean("thumbnail")
 
                 val formats = json.optJSONArray("formats")
                 val heights = sortedSetOf(compareByDescending<Int> { it })
