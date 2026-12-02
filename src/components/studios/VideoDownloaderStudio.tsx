@@ -13,17 +13,23 @@ import {
   AlertTriangle,
   KeyRound,
   Upload,
+  RefreshCw,
+  Settings,
 } from "lucide-react";
 import {
   downloadMediaNativePlugin,
   formatBytes,
   getMediaJobFileUrl,
   getMediaJobStatus,
+  getMediaProxyUrl,
   getRuntimeInfo,
+  hasCompanionServerConfigured,
   inspectMediaUrl,
+  isStandaloneApkWithoutServer,
   isTauriRuntime,
   startMediaJob,
   triggerFileDownload,
+  updateNativeMediaExtractor,
 } from "../../services/runtimeBridge";
 import {
   ExportJob,
@@ -37,6 +43,7 @@ import {
 interface VideoDownloaderStudioProps {
   onExportComplete: (job: ExportJob) => void;
   onSendToVideoStudio: (media: WorkspaceMedia) => void;
+  onOpenSettings?: () => void;
 }
 
 const PLATFORMS: Array<{ id: SocialPlatform; label: string; placeholder: string }> = [
@@ -58,16 +65,6 @@ function detectPlatformClient(raw: string): SocialPlatform {
   return "auto";
 }
 
-function buildProxyUrl(stream: InspectedVideoStream, filename: string, preview: boolean): string {
-  const params = new URLSearchParams({
-    url: stream.downloadUrl,
-    filename,
-  });
-  if (preview) params.set("preview", "1");
-  if (stream.isHls) params.set("hls", "1");
-  return `/api/media/proxy-download?${params.toString()}`;
-}
-
 function inferStreamMode(stream: InspectedVideoStream): "video" | "audio" | "image" {
   if (stream.mode) return stream.mode;
   if (stream.isImage) return "image";
@@ -78,6 +75,7 @@ function inferStreamMode(stream: InspectedVideoStream): "video" | "audio" | "ima
 export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
   onExportComplete,
   onSendToVideoStudio,
+  onOpenSettings,
 }) => {
   const [selectedPlatform, setSelectedPlatform] = useState<SocialPlatform>("auto");
   const [url, setUrl] = useState("");
@@ -90,6 +88,8 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
   const [nativeSavedPath, setNativeSavedPath] = useState<string | null>(null);
   const [handoffLoading, setHandoffLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [updatingDownloader, setUpdatingDownloader] = useState(false);
+  const [updateStatusNotice, setUpdateStatusNotice] = useState<string | null>(null);
   const [showYoutubeAuth, setShowYoutubeAuth] = useState(false);
   const [cookiesTxt, setCookiesTxt] = useState("");
   const [customMirrorUrl, setCustomMirrorUrl] = useState("");
@@ -159,6 +159,31 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
   const handleInspect = async (e: React.FormEvent) => {
     e.preventDefault();
     await runInspect();
+  };
+
+  const handleUpdateDownloader = async () => {
+    setUpdatingDownloader(true);
+    setUpdateStatusNotice(null);
+    try {
+      const res = await updateNativeMediaExtractor();
+      if (mountedRef.current) {
+        setUpdateStatusNotice(
+          res.updated
+            ? `Downloader diperbarui${res.version ? ` (${res.version})` : ""}. Coba tempel dan Inspect ulang tautan Anda.`
+            : `Downloader sudah versi terbaru${res.version ? ` (${res.version})` : ""}.`
+        );
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setUpdateStatusNotice(
+          err instanceof Error ? err.message : "Gagal memperbarui downloader. Periksa koneksi internet Anda."
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setUpdatingDownloader(false);
+      }
+    }
   };
 
   const makeSafeFilename = (stream: InspectedVideoStream) => {
@@ -232,6 +257,7 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
       if (isTauriRuntime() && mode !== "image") {
         const rt = await getRuntimeInfo();
         if (rt.hasYtdlp) {
+          let nativeErrMsg: string | null = null;
           try {
             const saved = await downloadMediaNativePlugin({
               url: url.trim(),
@@ -257,10 +283,26 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
               createdAt: Date.now(),
             });
             return;
-          } catch {
-            // Fall through to cloud media pipeline
+          } catch (nativeErr) {
+            nativeErrMsg =
+              nativeErr instanceof Error ? nativeErr.message : "Device downloader failed for this stream.";
+          }
+
+          if (!hasCompanionServerConfigured()) {
+            throw new Error(
+              `${nativeErrMsg} — Ketuk 'Update Downloader' atau atur Companion Server URL di Settings.`
+            );
           }
         }
+      }
+
+      if (isStandaloneApkWithoutServer()) {
+        // Standalone APK image cover or direct file stream fallback
+        triggerFileDownload(stream.downloadUrl, safeName);
+        if (mountedRef.current) {
+          setNativeSavedPath(`Download started (${safeName})`);
+        }
+        return;
       }
 
       // If already verified in this session, re-download immediately
@@ -344,7 +386,7 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
   const previewSourceUrl = activePreviewStream
     ? activeVerifiedJob?.status === "ready"
       ? getMediaJobFileUrl(activeVerifiedJob.id, true)
-      : buildProxyUrl(activePreviewStream, makeSafeFilename(activePreviewStream), true)
+      : getMediaProxyUrl(activePreviewStream, makeSafeFilename(activePreviewStream), true)
     : "";
 
   return (
@@ -402,11 +444,26 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
         <span>
           Supported: YouTube · TikTok (No Watermark) · Instagram Reels · Facebook Watch · Pinterest Video & Cover Pins
         </span>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+          {isTauriRuntime() && (
+            <button
+              type="button"
+              disabled={updatingDownloader}
+              onClick={() => void handleUpdateDownloader()}
+              className="text-[#F2F0EB] hover:text-[#E85D2A] inline-flex items-center gap-1.5 whitespace-nowrap min-h-[36px]"
+            >
+              {updatingDownloader ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E85D2A]" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5 text-[#E85D2A]" />
+              )}
+              Update Downloader
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowYoutubeAuth((v) => !v)}
-            className="text-[#8E939E] hover:text-[#F2F0EB] inline-flex items-center gap-1 whitespace-nowrap min-h-[32px]"
+            className="text-[#8E939E] hover:text-[#F2F0EB] inline-flex items-center gap-1 whitespace-nowrap min-h-[36px]"
           >
             <KeyRound className="w-3.5 h-3.5 text-[#E85D2A]" />
             {showYoutubeAuth ? "Hide YouTube Unlock" : "YouTube Cookies / Mirror"}
@@ -414,12 +471,19 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
           <button
             type="button"
             onClick={() => setUrl("https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4")}
-            className="text-[#E85D2A] hover:underline whitespace-nowrap min-h-[32px]"
+            className="text-[#E85D2A] hover:underline whitespace-nowrap min-h-[36px]"
           >
             Test Direct MP4 Stream
           </button>
         </div>
       </div>
+
+      {updateStatusNotice && (
+        <div className="p-3 rounded-lg bg-[#181A1E] border border-[#2A2E35] text-xs text-[#F2F0EB] flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-[#2E9E66] shrink-0" />
+          <span>{updateStatusNotice}</span>
+        </div>
+      )}
 
       {showYoutubeAuth && (
         <div className="rounded-xl border border-[#2A2E35] bg-[#181A1E] p-4 space-y-3">
@@ -488,11 +552,49 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
       )}
 
       {error && (
-        <div className="p-3.5 rounded-lg bg-[#DC3E3E]/15 border border-[#DC3E3E]/40 text-xs text-[#F2F0EB] flex items-start gap-2.5">
-          <AlertTriangle className="w-4 h-4 text-[#DC3E3E] shrink-0 mt-0.5" />
-          <div className="space-y-0.5">
-            <div className="font-semibold">Processing Error</div>
-            <div className="text-[#F2F0EB]/90">{error}</div>
+        <div className="p-4 rounded-xl bg-[#DC3E3E]/15 border border-[#DC3E3E]/40 text-xs text-[#F2F0EB] space-y-3">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-[#DC3E3E] shrink-0 mt-0.5" />
+            <div className="space-y-1 min-w-0">
+              <div className="font-semibold">Downloader Error</div>
+              <div className="text-[#F2F0EB]/90 leading-relaxed break-words">{error}</div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {isTauriRuntime() && (
+              <button
+                type="button"
+                disabled={updatingDownloader}
+                onClick={() => void handleUpdateDownloader()}
+                className="min-h-[40px] px-3.5 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold inline-flex items-center gap-1.5"
+              >
+                {updatingDownloader ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                {updatingDownloader ? "Updating..." : "Update Downloader"}
+              </button>
+            )}
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="min-h-[40px] px-3.5 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-[#F2F0EB] font-semibold inline-flex items-center gap-1.5"
+              >
+                <Settings className="w-3.5 h-3.5 text-[#E85D2A]" />
+                Companion Server Settings
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowYoutubeAuth(true)}
+              className="min-h-[40px] px-3 rounded-lg border border-[#2A2E35] bg-[#181A1E] text-[#8E939E] hover:text-[#F2F0EB] font-medium inline-flex items-center gap-1.5"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-[#E85D2A]" />
+              Cookies / Mirror
+            </button>
           </div>
         </div>
       )}

@@ -46,6 +46,10 @@ export const ExportQueueDrawer: React.FC<ExportQueueDrawerProps> = ({ open, onCl
             transition={{ duration: prefersReducedMotion ? 0.1 : 0.3, ease: EASE_TACTILE }}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md h-full bg-[#181A1E] border-l border-[#2A2E35] flex flex-col shadow-2xl"
+            style={{
+              paddingTop: "env(safe-area-inset-top, 0px)",
+              paddingBottom: "env(safe-area-inset-bottom, 0px)",
+            }}
           >
             <div className="px-5 py-4 border-b border-[#2A2E35] flex items-center justify-between">
               <div>

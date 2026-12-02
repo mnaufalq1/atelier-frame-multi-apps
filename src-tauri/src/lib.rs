@@ -24,11 +24,18 @@ pub struct RuntimeInfo {
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeStudioSettings {
+    #[serde(default)]
     pub gemini_api_key: String,
+    #[serde(default)]
     pub text_model: String,
+    #[serde(default)]
     pub image_model: String,
+    #[serde(default)]
     pub default_image_format: String,
+    #[serde(default)]
     pub default_quality: u8,
+    #[serde(default)]
+    pub companion_server_url: String,
 }
 
 #[derive(Serialize)]
@@ -59,22 +66,28 @@ fn check_binary(cmd: &str) -> bool {
 }
 
 #[tauri::command]
-fn get_runtime_info(app: AppHandle) -> RuntimeInfo {
+async fn get_runtime_info(app: AppHandle) -> RuntimeInfo {
     let is_mobile = cfg!(any(target_os = "android", target_os = "ios"));
     let cpu_cores = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
 
     #[cfg(target_os = "android")]
-    let (has_ffmpeg, has_ytdlp) = match app.atelier_media().get_engine_status() {
-        Ok(status) => (status.has_ffmpeg, status.has_ytdlp),
-        Err(_) => (true, true),
-    };
+    let (has_ffmpeg, has_ytdlp) = tokio::task::spawn_blocking(move || {
+        match app.atelier_media().get_engine_status() {
+            Ok(status) => (status.has_ffmpeg, status.has_ytdlp),
+            Err(_) => (true, true),
+        }
+    })
+    .await
+    .unwrap_or((true, true));
 
     #[cfg(not(target_os = "android"))]
     let (has_ffmpeg, has_ytdlp) = {
         let _ = app;
-        (check_binary("ffmpeg"), check_binary("yt-dlp"))
+        tokio::task::spawn_blocking(|| (check_binary("ffmpeg"), check_binary("yt-dlp")))
+            .await
+            .unwrap_or((false, false))
     };
 
     RuntimeInfo {
@@ -104,6 +117,7 @@ fn load_studio_settings(app: AppHandle) -> Result<NativeStudioSettings, String> 
             image_model: "gemini-3.1-flash-lite-image".to_string(),
             default_image_format: "png".to_string(),
             default_quality: 90,
+            companion_server_url: String::new(),
         });
     }
     let content = fs::read_to_string(path).map_err(|e| e.to_string())?;

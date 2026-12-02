@@ -26,6 +26,18 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     overscroll-behavior: none;
+    min-height: 100dvh;
+    overflow-x: clip;
+  }
+
+  .mobile-nav-clearance {
+    padding-bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  @media (min-width: 1024px) {
+    .mobile-nav-clearance {
+      padding-bottom: 0;
+    }
   }
 
   h1,

@@ -62,6 +62,26 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: "35mb" }));
 
+  // Allow optional remote/LAN Companion Server access from installed desktop & mobile APK apps
+  app.use((req, res, next) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, x-gemini-api-key");
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  app.get("/api/health", (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      service: "atelier-frame-companion",
+      version: "2.0.0",
+    });
+  });
+
   // 1. Health & Key Verification
   app.post("/api/ai/health", async (req: Request, res: Response) => {
     const { key, source } = resolveApiKey(req);

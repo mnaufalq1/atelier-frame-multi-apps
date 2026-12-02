@@ -52,22 +52,22 @@ export function OpeningSplash({
     };
   }, []);
 
-  // Unhurried minimum reveal window for desktop & mobile launches
+  // Brief reveal window that never stalls mobile launches
   useEffect(() => {
-    const durationMs = prefersReducedMotion ? 160 : 1200;
+    const durationMs = prefersReducedMotion ? 120 : 880;
     const timer = window.setTimeout(() => {
       setMinDelayDone(true);
     }, durationMs);
     return () => window.clearTimeout(timer);
   }, [prefersReducedMotion]);
 
-  // Update target milestone from real readiness signals
+  // Update target milestone smoothly (never block on background native engine init)
   useEffect(() => {
     if (!visible) return;
-    let target = 28;
-    if (fontsReady) target = 56;
-    if (runtimeReady) target = Math.max(target, 82);
-    if (fontsReady && runtimeReady && minDelayDone) target = 100;
+    let target = 36;
+    if (fontsReady) target = 72;
+    if (runtimeReady) target = Math.max(target, 86);
+    if (fontsReady && minDelayDone) target = 100;
     if (target > targetProgressRef.current) {
       targetProgressRef.current = target;
     }
@@ -83,13 +83,13 @@ export function OpeningSplash({
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
 
-      // Gently creep target toward 92% while waiting for reveal window
-      if (!(fontsReady && runtimeReady && minDelayDone) && targetProgressRef.current < 92) {
-        targetProgressRef.current = Math.min(92, targetProgressRef.current + dt * 22);
+      // Gently creep target toward 95% while waiting for reveal window
+      if (!(fontsReady && minDelayDone) && targetProgressRef.current < 95) {
+        targetProgressRef.current = Math.min(95, targetProgressRef.current + dt * 32);
       }
 
       const diff = targetProgressRef.current - currentProgressRef.current;
-      const step = prefersReducedMotion ? diff : diff * Math.min(1, dt * 8.5);
+      const step = prefersReducedMotion ? diff : diff * Math.min(1, dt * 10);
       currentProgressRef.current =
         Math.abs(diff) < 0.25 ? targetProgressRef.current : currentProgressRef.current + step;
 
@@ -99,21 +99,21 @@ export function OpeningSplash({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [visible, fontsReady, runtimeReady, minDelayDone, prefersReducedMotion]);
+  }, [visible, fontsReady, minDelayDone, prefersReducedMotion]);
 
   // Auto-dismiss smoothly once progress reaches 100%
   useEffect(() => {
     if (!visible || completedRef.current) return;
-    if (fontsReady && runtimeReady && minDelayDone && displayProgress >= 99) {
+    if (fontsReady && minDelayDone && displayProgress >= 99) {
       completedRef.current = true;
       const timer = window.setTimeout(() => {
         onCompleteRef.current();
-      }, prefersReducedMotion ? 40 : 200);
+      }, prefersReducedMotion ? 30 : 140);
       return () => window.clearTimeout(timer);
     }
-  }, [visible, fontsReady, runtimeReady, minDelayDone, displayProgress, prefersReducedMotion]);
+  }, [visible, fontsReady, minDelayDone, displayProgress, prefersReducedMotion]);
 
-  // Hard failsafe so splash can never hang offline
+  // Hard failsafe so splash can never hang even if WebView throttles rAF
   useEffect(() => {
     if (!visible) return;
     const hardStop = window.setTimeout(() => {
@@ -121,7 +121,7 @@ export function OpeningSplash({
         completedRef.current = true;
         onCompleteRef.current();
       }
-    }, 3200);
+    }, 2000);
     return () => window.clearTimeout(hardStop);
   }, [visible]);
 

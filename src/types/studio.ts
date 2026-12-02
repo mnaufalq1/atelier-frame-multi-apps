@@ -70,6 +70,7 @@ export interface StudioSettings {
   preferredImageModel: "gemini-3.1-flash-lite-image" | "gemini-nano-banana-2.1";
   defaultImageFormat: "png" | "jpeg" | "webp";
   defaultQuality: number;
+  companionServerUrl?: string;
 }
 
 export interface ExportJob {

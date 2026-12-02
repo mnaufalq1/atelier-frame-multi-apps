@@ -52,6 +52,9 @@ export function getToolIcon(id: ToolId) {
 interface StudioShellProps {
   activeTool: ToolId;
   onSelectTool: (tool: ToolId) => void;
+  onBack?: () => void;
+  mobileToolsOpen?: boolean;
+  onMobileToolsOpenChange?: (open: boolean) => void;
   queueCount: number;
   onOpenQueue: () => void;
   runtimeLabel: string;
@@ -63,13 +66,25 @@ const EASE_TACTILE = [0.22, 1, 0.36, 1] as const;
 export const StudioShell: React.FC<StudioShellProps> = ({
   activeTool,
   onSelectTool,
+  onBack,
+  mobileToolsOpen: controlledMobileToolsOpen,
+  onMobileToolsOpenChange,
   queueCount,
   onOpenQueue,
   runtimeLabel,
   children,
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [uncontrolledMobileToolsOpen, setUncontrolledMobileToolsOpen] = useState(false);
+  const mobileToolsOpen =
+    controlledMobileToolsOpen !== undefined ? controlledMobileToolsOpen : uncontrolledMobileToolsOpen;
+  const setMobileToolsOpen = (next: boolean) => {
+    if (onMobileToolsOpenChange) {
+      onMobileToolsOpenChange(next);
+    } else {
+      setUncontrolledMobileToolsOpen(next);
+    }
+  };
 
   useEffect(() => {
     if (!mobileToolsOpen) return;
@@ -128,7 +143,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
   ];
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#111214] text-[#F2F0EB]">
+    <div className="min-h-[100dvh] flex flex-col bg-[#111214] text-[#F2F0EB] overflow-x-clip">
       {/* Desktop Top Bar (3-zone contract) */}
       <header className="hidden lg:flex items-center justify-between gap-8 px-6 h-14 border-b border-[#2A2E35] bg-[#181A1E] shrink-0">
         <button
@@ -178,40 +193,49 @@ export const StudioShell: React.FC<StudioShellProps> = ({
         </div>
       </header>
 
-      {/* Mobile Compact Top App Bar (<= 52px) */}
-      <header className="lg:hidden sticky top-0 z-30 flex items-center justify-between px-3 h-[52px] border-b border-[#2A2E35] bg-[#181A1E]/95 backdrop-blur-md">
-        {activeTool !== "dashboard" ? (
+      {/* Mobile Compact Top App Bar with Android safe-area clearance */}
+      <header
+        className="lg:hidden sticky top-0 z-30 border-b border-[#2A2E35] bg-[#181A1E]/95 backdrop-blur-md"
+        style={{
+          paddingTop: "env(safe-area-inset-top, 0px)",
+          paddingLeft: "env(safe-area-inset-left, 0px)",
+          paddingRight: "env(safe-area-inset-right, 0px)",
+        }}
+      >
+        <div className="flex items-center justify-between px-3 h-[52px]">
+          {activeTool !== "dashboard" ? (
+            <button
+              type="button"
+              onClick={() => (onBack ? onBack() : onSelectTool("dashboard"))}
+              aria-label="Go back"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#F2F0EB] active:scale-95 transition-transform"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          ) : (
+            <div className="min-w-[44px] min-h-[44px] flex items-center justify-center">
+              <LayoutGrid className="w-4 h-4 text-[#E85D2A]" />
+            </div>
+          )}
+
+          <span className="font-display text-base font-semibold text-[#F2F0EB] truncate px-2">
+            {activeTool === "dashboard" ? "Atelier Frame" : currentTitle}
+          </span>
+
           <button
             type="button"
-            onClick={() => onSelectTool("dashboard")}
-            aria-label="Back to dashboard"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#F2F0EB] active:scale-95 transition-transform"
+            onClick={onOpenQueue}
+            aria-label="Open export queue"
+            className="min-w-[44px] min-h-[44px] px-2 flex items-center justify-center gap-1 rounded-lg text-xs font-mono-tabular text-[#F2F0EB] active:scale-95 transition-transform"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <FolderOutput className="w-4 h-4 text-[#E85D2A]" />
+            <span>{queueCount}</span>
           </button>
-        ) : (
-          <div className="min-w-[44px] flex items-center justify-center">
-            <LayoutGrid className="w-4 h-4 text-[#E85D2A]" />
-          </div>
-        )}
-
-        <span className="font-display text-base font-semibold text-[#F2F0EB] truncate px-2">
-          {activeTool === "dashboard" ? "Atelier Frame" : currentTitle}
-        </span>
-
-        <button
-          type="button"
-          onClick={onOpenQueue}
-          aria-label="Open export queue"
-          className="min-w-[44px] min-h-[44px] px-2 flex items-center justify-center gap-1 text-xs font-mono-tabular text-[#F2F0EB] active:scale-95 transition-transform"
-        >
-          <FolderOutput className="w-4 h-4 text-[#E85D2A]" />
-          <span>{queueCount}</span>
-        </button>
+        </div>
       </header>
 
       {/* Main Workspace Container */}
-      <div className="flex-1 flex min-h-0 pb-16 lg:pb-0">
+      <div className="flex-1 flex min-h-0 mobile-nav-clearance">
         {/* Desktop Left Tool Rail */}
         <aside className="hidden lg:flex flex-col w-[248px] shrink-0 border-r border-[#2A2E35] bg-[#181A1E] overflow-y-auto">
           <div className="p-3 border-b border-[#2A2E35]">
@@ -281,8 +305,16 @@ export const StudioShell: React.FC<StudioShellProps> = ({
         </main>
       </div>
 
-      {/* Mobile Bottom Tab Bar (Thumb Zone, <= 60px) */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-15 bg-[#181A1E]/95 backdrop-blur-md border-t border-[#2A2E35] grid grid-cols-4 items-center">
+      {/* Mobile Bottom Tab Bar (Thumb Zone + Android Gesture Safe-Area) */}
+      <nav
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#181A1E]/95 backdrop-blur-md border-t border-[#2A2E35]"
+        style={{
+          paddingBottom: "env(safe-area-inset-bottom, 0px)",
+          paddingLeft: "env(safe-area-inset-left, 0px)",
+          paddingRight: "env(safe-area-inset-right, 0px)",
+        }}
+      >
+        <div className="h-[60px] grid grid-cols-4 items-center">
         <button
           type="button"
           onClick={() => {
@@ -335,6 +367,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
           <Settings className="w-5 h-5" />
           <span>Settings</span>
         </button>
+        </div>
       </nav>
 
       {/* Mobile Studios Bottom Sheet Drawer (Smooth Animated Enter/Exit) */}
@@ -357,8 +390,8 @@ export const StudioShell: React.FC<StudioShellProps> = ({
               exit={prefersReducedMotion ? { opacity: 0 } : { y: "100%" }}
               transition={{ duration: prefersReducedMotion ? 0.1 : 0.32, ease: EASE_TACTILE }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-h-[82vh] rounded-t-2xl bg-[#181A1E] border-t border-[#2A2E35] overflow-y-auto p-4 pb-8 space-y-4 shadow-2xl"
-              style={{ paddingBottom: "max(2rem, env(safe-area-inset-bottom))" }}
+              className="w-full max-h-[82dvh] rounded-t-2xl bg-[#181A1E] border-t border-[#2A2E35] overflow-y-auto p-4 pb-8 space-y-4 shadow-2xl"
+              style={{ paddingBottom: "max(2rem, env(safe-area-inset-bottom, 0px))" }}
             >
               <div className="w-10 h-1 rounded-full bg-[#3A404A] mx-auto" />
               <div className="flex items-center justify-between">

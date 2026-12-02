@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { KeyRound, CheckCircle2, AlertCircle, Loader2, Eye, EyeOff, Cpu, Save, Monitor, RefreshCw } from "lucide-react";
+import { KeyRound, CheckCircle2, AlertCircle, Loader2, Eye, EyeOff, Cpu, Save, Monitor, RefreshCw, Server } from "lucide-react";
 import { useDeviceTelemetry } from "../services/deviceTelemetry";
 import {
   DEFAULT_SETTINGS,
@@ -7,6 +7,7 @@ import {
   loadSettings,
   saveSettings,
   testAiConnection,
+  testCompanionServer,
   updateNativeMediaExtractor,
 } from "../services/runtimeBridge";
 import { StudioSettings } from "../types/studio";
@@ -18,6 +19,8 @@ export const SettingsView: React.FC = () => {
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [testingServer, setTestingServer] = useState(false);
+  const [serverTestResult, setServerTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [updatingDownloader, setUpdatingDownloader] = useState(false);
   const [updateNotice, setUpdateNotice] = useState<string | null>(null);
 
@@ -59,6 +62,23 @@ export const SettingsView: React.FC = () => {
       setUpdateNotice(err instanceof Error ? err.message : "Could not update downloader right now.");
     } finally {
       setUpdatingDownloader(false);
+    }
+  };
+
+  const handleTestServer = async () => {
+    await saveSettings(settings);
+    setTestingServer(true);
+    setServerTestResult(null);
+    try {
+      const res = await testCompanionServer(settings.companionServerUrl);
+      setServerTestResult(res);
+    } catch (err) {
+      setServerTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : "Companion server check failed.",
+      });
+    } finally {
+      setTestingServer(false);
     }
   };
 
@@ -288,6 +308,64 @@ export const SettingsView: React.FC = () => {
               </select>
             </div>
           </div>
+        </section>
+
+        {/* Optional Remote Companion Server URL */}
+        <section className="rounded-xl border border-[#2A2E35] bg-[#181A1E] p-5 space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-lg bg-[#202328] border border-[#2A2E35] flex items-center justify-center text-[#E85D2A] shrink-0">
+              <Server className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-[#F2F0EB]">Companion Server URL (Optional)</h2>
+              <p className="text-xs text-[#8E939E] mt-0.5 leading-relaxed">
+                Optional server address for mobile APK fallback downloading and remote AI routing (e.g. your PC or cloud
+                server URL). Leave empty to use built-in device tools directly.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="companion-server-input" className="block text-xs font-medium text-[#F2F0EB]">
+              Server Base URL
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                id="companion-server-input"
+                type="url"
+                value={settings.companionServerUrl || ""}
+                onChange={(e) => setSettings((s) => ({ ...s, companionServerUrl: e.target.value }))}
+                placeholder="https://your-server.example or http://192.168.1.10:3000"
+                className="flex-1 min-h-[44px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] font-mono-tabular text-sm text-[#F2F0EB] placeholder-[#8E939E]/50 focus:outline-none focus:border-[#E85D2A]"
+              />
+              <button
+                type="button"
+                onClick={() => void handleTestServer()}
+                disabled={testingServer}
+                className="min-h-[44px] px-4 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] whitespace-nowrap flex items-center justify-center gap-2 shrink-0"
+              >
+                {testingServer && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E85D2A]" />}
+                Test Server
+              </button>
+            </div>
+          </div>
+
+          {serverTestResult && (
+            <div
+              className={`rounded-lg p-3 border text-xs flex items-start gap-2 ${
+                serverTestResult.ok
+                  ? "border-[#2E9E66]/40 bg-[#2E9E66]/10 text-[#F2F0EB]"
+                  : "border-[#DC3E3E]/40 bg-[#DC3E3E]/10 text-[#F2F0EB]"
+              }`}
+            >
+              {serverTestResult.ok ? (
+                <CheckCircle2 className="w-4 h-4 text-[#2E9E66] shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-[#DC3E3E] shrink-0 mt-0.5" />
+              )}
+              <span>{serverTestResult.message}</span>
+            </div>
+          )}
         </section>
 
         {/* Export Defaults */}

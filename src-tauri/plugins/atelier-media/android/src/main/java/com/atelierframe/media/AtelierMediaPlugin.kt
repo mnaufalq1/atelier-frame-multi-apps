@@ -55,10 +55,23 @@ class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
     @Volatile
     private var initialized = false
 
+    @Volatile
+    private var initInProgress = false
+
     override fun load(webView: WebView) {
         super.load(webView)
+        triggerBackgroundInit()
+    }
+
+    private fun triggerBackgroundInit() {
+        if (initialized || initInProgress) return
+        initInProgress = true
         scope.launch {
-            runCatching { ensureInitialized() }
+            try {
+                runCatching { ensureInitialized() }
+            } finally {
+                initInProgress = false
+            }
         }
     }
 
@@ -119,29 +132,18 @@ class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun getEngineStatus(invoke: Invoke) {
-        scope.launch {
-            try {
-                ensureInitialized()
-                val version = runCatching { YoutubeDL.getInstance().version(activity.application) }.getOrNull()
-                val ret = JSObject().apply {
-                    put("initialized", true)
-                    put("hasYtdlp", true)
-                    put("hasFfmpeg", true)
-                    put("isAndroid", true)
-                    put("ytdlpVersion", version)
-                }
-                invoke.resolve(ret)
-            } catch (e: Exception) {
-                val ret = JSObject().apply {
-                    put("initialized", false)
-                    put("hasYtdlp", false)
-                    put("hasFfmpeg", false)
-                    put("isAndroid", true)
-                    put("ytdlpVersion", JSONObject.NULL)
-                }
-                invoke.resolve(ret)
-            }
+        triggerBackgroundInit()
+        val version = runCatching {
+            if (initialized) YoutubeDL.getInstance().version(activity.application) else null
+        }.getOrNull()
+        val ret = JSObject().apply {
+            put("initialized", initialized)
+            put("hasYtdlp", true)
+            put("hasFfmpeg", true)
+            put("isAndroid", true)
+            put("ytdlpVersion", version ?: JSONObject.NULL)
         }
+        invoke.resolve(ret)
     }
 
     @Command
@@ -157,13 +159,20 @@ class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
                     addOption("--dump-single-json")
                     addOption("--no-warnings")
                     addOption("--no-playlist")
+                    addOption("--socket-timeout", "20")
                     if (cookieFile != null) {
                         addOption("--cookies", cookieFile.absolutePath)
                     }
                 }
 
                 val response = YoutubeDL.getInstance().execute(req)
-                val json = JSONObject(response.out)
+                val rawOut = response.out.trim()
+                val jsonStart = rawOut.indexOf('{')
+                if (jsonStart < 0) {
+                    val detail = response.err.trim().ifEmpty { "Device extractor returned empty media metadata." }
+                    throw IllegalStateException(detail)
+                }
+                val json = JSONObject(rawOut.substring(jsonStart))
                 fun optClean(key: String): String? {
                     if (json.isNull(key)) return null
                     val v = json.optString(key, "").trim()
