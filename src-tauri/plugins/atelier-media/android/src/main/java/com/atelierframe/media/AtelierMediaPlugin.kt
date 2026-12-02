@@ -332,20 +332,53 @@ class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    private fun findBundledBinary(binaryName: String): File? {
+        val nativeDir = File(activity.applicationInfo.nativeLibraryDir)
+        val direct = File(nativeDir, binaryName)
+        if (direct.exists() && direct.canExecute()) return direct
+        return null
+    }
+
+    private fun buildNativeLibraryPath(): String {
+        val candidates = listOfNotNull(
+            activity.applicationInfo.nativeLibraryDir,
+            File(activity.noBackupFilesDir, "youtubedl-android/packages/ffmpeg/usr/lib").takeIf { it.exists() }?.absolutePath,
+            File(activity.noBackupFilesDir, "youtubedl-android/packages/python/usr/lib").takeIf { it.exists() }?.absolutePath,
+            File(activity.filesDir, "youtubedl-android/packages/ffmpeg/usr/lib").takeIf { it.exists() }?.absolutePath,
+            File(activity.filesDir, "youtubedl-android/packages/python/usr/lib").takeIf { it.exists() }?.absolutePath,
+        )
+        return candidates.distinct().joinToString(File.pathSeparator)
+    }
+
     @Command
     fun convertVideo(invoke: Invoke) {
         val args = invoke.parseArgs(ConvertVideoArgs::class.java)
         scope.launch {
             try {
                 ensureInitialized()
-                val cmdArgs = mutableListOf("-y", "-i", args.inputPath)
+                val ffmpegBin = findBundledBinary("libffmpeg.so")
+                if (ffmpegBin == null) {
+                    invoke.reject("Bundled video converter binary was not found on this device.")
+                    return@launch
+                }
+
+                val cmdArgs = mutableListOf(ffmpegBin.absolutePath, "-y", "-i", args.inputPath)
                 cmdArgs.addAll(args.args)
                 cmdArgs.add(args.outputPath)
 
-                val out = FFmpeg.getInstance().execute(cmdArgs.toTypedArray())
+                val pb = ProcessBuilder(cmdArgs).redirectErrorStream(true)
+                val ldPath = buildNativeLibraryPath()
+                if (ldPath.isNotEmpty()) {
+                    pb.environment()["LD_LIBRARY_PATH"] = ldPath
+                }
+
+                val process = pb.start()
+                val processOutput = process.inputStream.bufferedReader().readText()
+                val exitCode = process.waitFor()
+
                 val dest = File(args.outputPath)
-                if (!dest.exists() || dest.length() == 0L) {
-                    invoke.reject("Video conversion failed: ${out.err}")
+                if (exitCode != 0 || !dest.exists() || dest.length() == 0L) {
+                    invoke.reject("Video conversion failed: ${processOutput.takeLast(400)}")
                     return@launch
                 }
 

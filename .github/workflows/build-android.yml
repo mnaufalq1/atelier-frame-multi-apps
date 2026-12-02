@@ -65,14 +65,31 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK 35 & NDK
+      - name: Setup Android SDK 35 & NDK
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-          NDK_DIR=$(ls -d "$ANDROID_HOME/ndk/"* | head -n 1)
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            SDK_ROOT="/usr/local/lib/android/sdk"
+          fi
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::Could not find sdkmanager under $SDK_ROOT"
+            exit 1
+          fi
+          echo "Using preinstalled Android SDK at $SDK_ROOT ($SDKMANAGER)"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          NDK_DIR="$SDK_ROOT/ndk/27.2.12479018"
+          if [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR=$(ls -d "$SDK_ROOT/ndk/"* | sort -V | tail -n 1)
+          fi
           echo "NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
 
@@ -101,6 +118,7 @@ jobs:
           from pathlib import Path
 
           for rel in [
+              "src-tauri/gen/android/build.gradle",
               "src-tauri/gen/android/build.gradle.kts",
               "src-tauri/gen/android/settings.gradle",
               "src-tauri/gen/android/settings.gradle.kts",
@@ -111,13 +129,18 @@ jobs:
               text = p.read_text(encoding="utf-8")
               if "jitpack.io" in text:
                   continue
+              repo_line = (
+                  'maven { url = uri("https://jitpack.io") }'
+                  if rel.endswith(".kts")
+                  else "maven { url 'https://jitpack.io' }"
+              )
               if "mavenCentral()" in text:
                   text = text.replace(
                       "mavenCentral()",
-                      'mavenCentral()\n        maven { url = uri("https://jitpack.io") }',
+                      f"mavenCentral()\n        {repo_line}",
                   )
               else:
-                  text += '\nallprojects {\n    repositories {\n        maven { url = uri("https://jitpack.io") }\n    }\n}\n'
+                  text += f"\nallprojects {{\n    repositories {{\n        {repo_line}\n    }}\n}}\n"
               p.write_text(text, encoding="utf-8")
               print(f"Updated {rel} with JitPack repository")
           PY
