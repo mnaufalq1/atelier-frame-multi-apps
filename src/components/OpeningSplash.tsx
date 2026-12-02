@@ -26,6 +26,8 @@ export function OpeningSplash({
   const completedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
+  const [dismissing, setDismissing] = useState(false);
+  const [forceUnmounted, setForceUnmounted] = useState(false);
 
   // Typography readiness check with offline-safe timeout
   useEffect(() => {
@@ -75,7 +77,7 @@ export function OpeningSplash({
 
   // 60/120Hz smooth rAF progress interpolation (never stepped)
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || dismissing) return;
     let rafId = 0;
     let lastTime = performance.now();
 
@@ -99,7 +101,7 @@ export function OpeningSplash({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [visible, fontsReady, minDelayDone, prefersReducedMotion]);
+  }, [visible, dismissing, fontsReady, minDelayDone, prefersReducedMotion]);
 
   // Auto-dismiss smoothly once progress reaches 100%
   useEffect(() => {
@@ -107,6 +109,7 @@ export function OpeningSplash({
     if (fontsReady && minDelayDone && displayProgress >= 99) {
       completedRef.current = true;
       const timer = window.setTimeout(() => {
+        setDismissing(true);
         onCompleteRef.current();
       }, prefersReducedMotion ? 30 : 140);
       return () => window.clearTimeout(timer);
@@ -119,20 +122,37 @@ export function OpeningSplash({
     const hardStop = window.setTimeout(() => {
       if (!completedRef.current) {
         completedRef.current = true;
+        setDismissing(true);
         onCompleteRef.current();
       }
     }, 2000);
     return () => window.clearTimeout(hardStop);
   }, [visible]);
 
+  // Guarantee DOM unmount shortly after dismissal starts even if exit animation stalls
+  useEffect(() => {
+    if (visible && !dismissing) {
+      setForceUnmounted(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setForceUnmounted(true);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [visible, dismissing]);
+
   const handleManualSkip = () => {
-    if (completedRef.current) return;
     completedRef.current = true;
+    setDismissing(true);
     targetProgressRef.current = 100;
     currentProgressRef.current = 100;
     setDisplayProgress(100);
     onCompleteRef.current();
   };
+
+  if (forceUnmounted) {
+    return null;
+  }
 
   const statusLabel =
     displayProgress >= 99
@@ -142,10 +162,11 @@ export function OpeningSplash({
         : "Setting up your workspace";
 
   const scaleValue = Math.max(0.08, Math.min(1, currentProgressRef.current / 100));
+  const isActive = visible && !dismissing;
 
   return (
     <AnimatePresence>
-      {visible && (
+      {isActive && (
         <motion.div
           role="dialog"
           aria-modal="true"
@@ -153,10 +174,11 @@ export function OpeningSplash({
           initial={{ opacity: 1 }}
           exit={{
             opacity: 0,
-            scale: prefersReducedMotion ? 1 : 1.02,
-            transition: { duration: prefersReducedMotion ? 0.12 : 0.44, ease: EASE_TACTILE },
+            transition: { duration: prefersReducedMotion ? 0.08 : 0.24, ease: EASE_TACTILE },
           }}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#111214] px-6 py-8 text-[#F2F0EB] studio-dot-grid select-none"
+          className={`fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#111214] px-6 py-8 text-[#F2F0EB] studio-dot-grid select-none ${
+            isActive ? "pointer-events-auto" : "pointer-events-none"
+          }`}
           style={{
             paddingTop: "max(2rem, env(safe-area-inset-top))",
             paddingBottom: "max(2rem, env(safe-area-inset-bottom))",
@@ -167,7 +189,7 @@ export function OpeningSplash({
             aria-hidden="true"
             initial={{ opacity: 0.4, scale: 0.92 }}
             animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.9, ease: EASE_TACTILE }}
+            transition={{ duration: 0.7, ease: EASE_TACTILE }}
             className="pointer-events-none absolute inset-0"
             style={{
               background:
@@ -176,7 +198,7 @@ export function OpeningSplash({
           />
 
           {/* Framing aperture stage */}
-          <div className="relative flex w-full max-w-[360px] flex-col items-center px-6 py-10">
+          <div className="relative z-10 flex w-full max-w-[360px] flex-col items-center px-6 py-10">
             {/* Corner camera viewfinder brackets */}
             <motion.span
               aria-hidden="true"
@@ -211,7 +233,7 @@ export function OpeningSplash({
             <motion.div
               initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.86 }}
               animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: 0.6, ease: EASE_TACTILE }}
+              transition={{ duration: 0.52, ease: EASE_TACTILE }}
               className="relative mb-6 flex h-16 w-16 items-center justify-center rounded-2xl border border-[#2A2E35] bg-[#181A1E] shadow-[0_16px_40px_rgba(0,0,0,0.55)]"
             >
               <svg width="34" height="34" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -235,7 +257,7 @@ export function OpeningSplash({
                   strokeLinejoin="round"
                   initial={prefersReducedMotion ? { pathLength: 1 } : { pathLength: 0, opacity: 0.3 }}
                   animate={{ pathLength: 1, opacity: 1 }}
-                  transition={{ duration: 0.72, ease: EASE_TACTILE, delay: 0.08 }}
+                  transition={{ duration: 0.64, ease: EASE_TACTILE, delay: 0.08 }}
                 />
                 <motion.circle
                   cx="24"
@@ -244,7 +266,7 @@ export function OpeningSplash({
                   fill="#E85D2A"
                   initial={prefersReducedMotion ? { scale: 1 } : { scale: 0, opacity: 0 }}
                   animate={{ scale: 1, opacity: 1 }}
-                  transition={{ duration: 0.42, ease: EASE_TACTILE, delay: 0.24 }}
+                  transition={{ duration: 0.4, ease: EASE_TACTILE, delay: 0.2 }}
                 />
               </svg>
             </motion.div>
@@ -253,7 +275,7 @@ export function OpeningSplash({
             <motion.h1
               initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.52, ease: EASE_TACTILE, delay: 0.12 }}
+              transition={{ duration: 0.48, ease: EASE_TACTILE, delay: 0.1 }}
               className="font-display text-center text-[28px] font-semibold tracking-tight text-[#F2F0EB] sm:text-[32px]"
             >
               Atelier Frame
@@ -262,7 +284,7 @@ export function OpeningSplash({
             <motion.p
               initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5, ease: EASE_TACTILE, delay: 0.18 }}
+              transition={{ duration: 0.45, ease: EASE_TACTILE, delay: 0.15 }}
               className="mt-1.5 text-center text-xs font-medium tracking-wide text-[#8E939E]"
             >
               Photo, Video &amp; Media Studio
@@ -272,7 +294,7 @@ export function OpeningSplash({
             <motion.div
               initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.48, ease: EASE_TACTILE, delay: 0.24 }}
+              transition={{ duration: 0.45, ease: EASE_TACTILE, delay: 0.2 }}
               className="mt-7 w-full max-w-[260px]"
             >
               <div className="h-[3px] w-full overflow-hidden rounded-full bg-[#202328]">
@@ -294,24 +316,21 @@ export function OpeningSplash({
             <motion.p
               initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0 }}
               animate={{ opacity: 1 }}
-              transition={{ duration: 0.45, delay: 0.3 }}
+              transition={{ duration: 0.4, delay: 0.24 }}
               className="mt-4 text-center text-[11px] text-[#666C77]"
             >
               {runtimeLabel}
             </motion.p>
           </div>
 
-          {/* Quiet Enter control (>=44px touch target) */}
-          <motion.button
+          {/* Immediately responsive Enter control (>=48px touch target) */}
+          <button
             type="button"
             onClick={handleManualSkip}
-            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.4, delay: 0.42 }}
-            className="mt-2 inline-flex min-h-[44px] items-center justify-center rounded-lg px-4 text-xs font-medium text-[#8E939E] transition-colors hover:bg-[#181A1E] hover:text-[#F2F0EB] active:scale-[0.98]"
+            className="relative z-20 mt-2 inline-flex min-h-[48px] min-w-[140px] cursor-pointer touch-manipulation items-center justify-center rounded-xl border border-[#2A2E35] bg-[#181A1E] px-5 text-xs font-semibold text-[#F2F0EB] transition-all hover:border-[#E85D2A] hover:bg-[#202328] active:scale-[0.97]"
           >
             Enter Studio
-          </motion.button>
+          </button>
         </motion.div>
       )}
     </AnimatePresence>
