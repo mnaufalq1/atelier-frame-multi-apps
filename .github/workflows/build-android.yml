@@ -1,0 +1,146 @@
+name: Build Android APK (Atelier Frame)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: "APK build mode (debug installs directly on Android without custom keystore)"
+        required: true
+        default: "debug"
+        type: choice
+        options:
+          - debug
+          - release
+      target_abi:
+        description: "Android CPU architecture"
+        required: true
+        default: "aarch64"
+        type: choice
+        options:
+          - aarch64
+          - all
+
+jobs:
+  web-check:
+    name: Verify Web App & TypeScript
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript lint
+        run: npm run lint
+
+      - name: Build Vite frontend
+        run: npm run build
+
+  build-android-apk:
+    name: Build Android APK
+    needs: web-check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 35 & NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          NDK_DIR=$(ls -d "$ANDROID_HOME/ndk/"* | head -n 1)
+          echo "NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Setup Rust with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Initialize Tauri Android project
+        run: |
+          if [ ! -d "src-tauri/gen/android" ]; then
+            npx --yes @tauri-apps/cli@^2 android init --ci
+          fi
+
+      - name: Configure JitPack repository for youtubedl-android
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          for rel in [
+              "src-tauri/gen/android/build.gradle.kts",
+              "src-tauri/gen/android/settings.gradle",
+              "src-tauri/gen/android/settings.gradle.kts",
+          ]:
+              p = Path(rel)
+              if not p.exists():
+                  continue
+              text = p.read_text(encoding="utf-8")
+              if "jitpack.io" in text:
+                  continue
+              if "mavenCentral()" in text:
+                  text = text.replace(
+                      "mavenCentral()",
+                      'mavenCentral()\n        maven { url = uri("https://jitpack.io") }',
+                  )
+              else:
+                  text += '\nallprojects {\n    repositories {\n        maven { url = uri("https://jitpack.io") }\n    }\n}\n'
+              p.write_text(text, encoding="utf-8")
+              print(f"Updated {rel} with JitPack repository")
+          PY
+
+      - name: Build Android APK
+        env:
+          BUILD_MODE: ${{ inputs.build_mode || 'debug' }}
+          TARGET_ABI: ${{ inputs.target_abi || 'aarch64' }}
+        run: |
+          ARGS="--apk"
+          if [ "$BUILD_MODE" = "debug" ]; then
+            ARGS="$ARGS --debug"
+          fi
+          if [ "$TARGET_ABI" != "all" ]; then
+            ARGS="$ARGS --target $TARGET_ABI"
+          fi
+          echo "Running: npx --yes @tauri-apps/cli@^2 android build $ARGS"
+          npx --yes @tauri-apps/cli@^2 android build $ARGS
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: atelier-frame-android-apk
+          path: |
+            src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
