@@ -4,6 +4,7 @@ import { STUDIO_TOOLS, SAMPLE_IMAGES, loadSampleAsWorkspaceMedia } from "../data
 import { useDeviceTelemetry } from "../services/deviceTelemetry";
 import { fileToWorkspaceMedia, formatBytes } from "../services/runtimeBridge";
 import { ExportJob, ToolId, WorkspaceMedia } from "../types/studio";
+import { HomeFeatureCarousel } from "./HomeFeatureCarousel";
 import { getToolIcon } from "./StudioShell";
 
 interface HomeDashboardProps {
@@ -97,6 +98,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Etalase Carousel Fitur & Panduan */}
+      <HomeFeatureCarousel onLaunchTool={onLaunchTool} />
 
       {/* Ringkasan Perangkat Inti */}
       <section className="rounded-xl border border-[#2A2E35] bg-[#181A1E] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
