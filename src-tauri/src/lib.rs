@@ -65,6 +65,33 @@ pub struct TranscodedVideoResult {
     pub file_size_bytes: usize,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct StickerPackInputItem {
+    pub base64_webp: String,
+    pub emojis: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppPermissionsResult {
+    pub storage_granted: bool,
+    pub notifications_granted: bool,
+    pub all_granted: bool,
+    pub missing_count: usize,
+    pub is_android: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhatsAppStickerPackResult {
+    pub launched: bool,
+    pub pack_id: String,
+    pub pack_name: String,
+    pub sticker_count: usize,
+}
+
 fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
@@ -645,6 +672,113 @@ async fn transcode_video_base64(
     }
 }
 
+#[tauri::command]
+async fn check_app_permissions(app: AppHandle) -> Result<AppPermissionsResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        let res = tokio::task::spawn_blocking(move || app.atelier_media().check_app_permissions())
+            .await
+            .map_err(|e| format!("Permission task error: {e}"))?
+            .map_err(|e| e.to_string())?;
+        return Ok(AppPermissionsResult {
+            storage_granted: res.storage_granted,
+            notifications_granted: res.notifications_granted,
+            all_granted: res.all_granted,
+            missing_count: res.missing_count,
+            is_android: res.is_android,
+        });
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(AppPermissionsResult {
+            storage_granted: true,
+            notifications_granted: true,
+            all_granted: true,
+            missing_count: 0,
+            is_android: false,
+        })
+    }
+}
+
+#[tauri::command]
+async fn request_app_permissions(app: AppHandle) -> Result<AppPermissionsResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        let res = tokio::task::spawn_blocking(move || app.atelier_media().request_app_permissions())
+            .await
+            .map_err(|e| format!("Permission task error: {e}"))?
+            .map_err(|e| e.to_string())?;
+        return Ok(AppPermissionsResult {
+            storage_granted: res.storage_granted,
+            notifications_granted: res.notifications_granted,
+            all_granted: res.all_granted,
+            missing_count: res.missing_count,
+            is_android: res.is_android,
+        });
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(AppPermissionsResult {
+            storage_granted: true,
+            notifications_granted: true,
+            all_granted: true,
+            missing_count: 0,
+            is_android: false,
+        })
+    }
+}
+
+#[tauri::command]
+async fn add_whatsapp_sticker_pack(
+    app: AppHandle,
+    pack_name: String,
+    publisher: String,
+    tray_base64_png: String,
+    stickers: Vec<StickerPackInputItem>,
+) -> Result<WhatsAppStickerPackResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        let mapped = stickers
+            .into_iter()
+            .map(|s| tauri_plugin_atelier_media::StickerPayloadItem {
+                base64_webp: s.base64_webp,
+                emojis: s.emojis,
+            })
+            .collect();
+
+        let res = tokio::task::spawn_blocking(move || {
+            app.atelier_media().add_whatsapp_sticker_pack(
+                tauri_plugin_atelier_media::AddWhatsAppStickerPackRequest {
+                    pack_name,
+                    publisher,
+                    tray_base64_png,
+                    stickers: mapped,
+                },
+            )
+        })
+        .await
+        .map_err(|e| format!("Sticker task error: {e}"))?
+        .map_err(|e| e.to_string())?;
+
+        return Ok(WhatsAppStickerPackResult {
+            launched: res.launched,
+            pack_id: res.pack_id,
+            pack_name: res.pack_name,
+            sticker_count: res.sticker_count,
+        });
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, pack_name, publisher, tray_base64_png, stickers);
+        Err("Tambah stiker langsung ke WhatsApp hanya tersedia di aplikasi Android.".to_string())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -662,7 +796,10 @@ pub fn run() {
             download_video_ytdlp,
             download_universal_mp4_ytdlp,
             save_exported_file,
-            transcode_video_base64
+            transcode_video_base64,
+            check_app_permissions,
+            request_app_permissions,
+            add_whatsapp_sticker_pack
         ])
         .run(tauri::generate_context!())
         .expect("error while running Atelier Frame");

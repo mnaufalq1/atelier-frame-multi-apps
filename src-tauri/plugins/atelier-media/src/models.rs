@@ -106,3 +106,38 @@ pub struct SaveExportedFileResponse {
     pub saved_to_gallery: bool,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppPermissionsStatus {
+    pub storage_granted: bool,
+    pub notifications_granted: bool,
+    pub all_granted: bool,
+    pub missing_count: usize,
+    pub is_android: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StickerPayloadItem {
+    pub base64_webp: String,
+    pub emojis: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddWhatsAppStickerPackRequest {
+    pub pack_name: String,
+    pub publisher: String,
+    pub tray_base64_png: String,
+    pub stickers: Vec<StickerPayloadItem>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddWhatsAppStickerPackResponse {
+    pub launched: bool,
+    pub pack_id: String,
+    pub pack_name: String,
+    pub sticker_count: usize,
+}
+

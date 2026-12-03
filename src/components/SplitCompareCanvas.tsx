@@ -16,8 +16,8 @@ interface SplitCompareCanvasProps {
 export const SplitCompareCanvas: React.FC<SplitCompareCanvasProps> = ({
   beforeSrc,
   afterSrc,
-  beforeLabel = "Original",
-  afterLabel = "Preview",
+  beforeLabel = "Asli",
+  afterLabel = "Hasil",
   checkerboard = false,
   onImageClickNorm,
   clickHint,
@@ -64,37 +64,37 @@ export const SplitCompareCanvas: React.FC<SplitCompareCanvasProps> = ({
           <button
             type="button"
             onClick={() => setCompareMode("split")}
-            className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 min-h-[34px] ${
+            className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 min-h-[38px] ${
               compareMode === "split"
                 ? "bg-[#202328] text-[#F2F0EB]"
                 : "text-[#8E939E] hover:text-[#F2F0EB]"
             }`}
           >
             <Columns2 className="w-3.5 h-3.5" />
-            Split Wipe
+            Bagi Layar
           </button>
           <button
             type="button"
             onClick={() => setCompareMode("after")}
-            className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 min-h-[34px] ${
+            className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 min-h-[38px] ${
               compareMode === "after"
                 ? "bg-[#202328] text-[#F2F0EB]"
                 : "text-[#8E939E] hover:text-[#F2F0EB]"
             }`}
           >
             <Eye className="w-3.5 h-3.5" />
-            Preview
+            Hasil
           </button>
           <button
             type="button"
             onClick={() => setCompareMode("before")}
-            className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[34px] ${
+            className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[38px] ${
               compareMode === "before"
                 ? "bg-[#202328] text-[#F2F0EB]"
                 : "text-[#8E939E] hover:text-[#F2F0EB]"
             }`}
           >
-            Original
+            Asli
           </button>
         </div>
 
@@ -102,21 +102,21 @@ export const SplitCompareCanvas: React.FC<SplitCompareCanvasProps> = ({
           <button
             type="button"
             onClick={() => setShowGrid((v) => !v)}
-            title="Toggle alpha grid"
-            className={`min-h-[36px] min-w-[36px] px-2.5 rounded-md border text-xs font-medium flex items-center gap-1.5 transition-colors ${
+            title="Tampilkan kotak transparan"
+            className={`min-h-[38px] min-w-[38px] px-2.5 rounded-md border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
               showGrid
                 ? "border-[#E85D2A] text-[#F2F0EB] bg-[#E85D2A]/15"
                 : "border-[#2A2E35] text-[#8E939E] hover:text-[#F2F0EB] bg-[#111214]"
             }`}
           >
             <Grid className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Alpha Grid</span>
+            <span className="hidden sm:inline">Kotak Alpha</span>
           </button>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
-            aria-label="Zoom out"
-            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-md border border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB]"
+            aria-label="Perkecil"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-md border border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB]"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
@@ -126,8 +126,8 @@ export const SplitCompareCanvas: React.FC<SplitCompareCanvasProps> = ({
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
-            aria-label="Zoom in"
-            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-md border border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB]"
+            aria-label="Perbesar"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-md border border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB]"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
@@ -136,7 +136,7 @@ export const SplitCompareCanvas: React.FC<SplitCompareCanvasProps> = ({
               type="button"
               onClick={() => setZoom(1)}
               aria-label="Reset zoom"
-              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-md border border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB]"
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-md border border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB]"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -240,7 +240,7 @@ export const SplitCompareCanvas: React.FC<SplitCompareCanvasProps> = ({
 
       {/* Bottom Readout Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-t border-[#2A2E35] bg-[#181A1E] text-xs text-[#8E939E]">
-        <span>{clickHint || "Drag the center handle to inspect pixel differences before exporting."}</span>
+        <span>{clickHint || "Geser pembatas tengah untuk melihat detail sebelum ekspor."}</span>
         {footerMeta && <span className="font-mono-tabular text-[#F2F0EB]">{footerMeta}</span>}
       </div>
     </div>

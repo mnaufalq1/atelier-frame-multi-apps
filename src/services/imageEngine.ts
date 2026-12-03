@@ -903,7 +903,15 @@ export async function renderWaSticker(params: {
   drawCaption(params.topText, 56);
   drawCaption(params.bottomText, SIZE - 56);
 
-  const webpBlob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), "image/webp", 0.9));
+  const encodeWebp = (q: number) =>
+    new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), "image/webp", q));
+
+  let webpBlob = await encodeWebp(0.9);
+  for (const q of [0.78, 0.65, 0.52, 0.4, 0.3]) {
+    if (webpBlob.size <= 98_000) break;
+    webpBlob = await encodeWebp(q);
+  }
+
   const dataUrl = await new Promise<string>((resolve) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -916,3 +924,20 @@ export async function renderWaSticker(params: {
     sizeBytes: webpBlob.size,
   };
 }
+
+export async function renderWaTrayIcon(srcDataUrl: string): Promise<string> {
+  const img = await loadHtmlImage(srcDataUrl);
+  const TRAY_SIZE = 96;
+  const canvas = document.createElement("canvas");
+  canvas.width = TRAY_SIZE;
+  canvas.height = TRAY_SIZE;
+  const ctx = canvas.getContext("2d")!;
+  const pad = 6;
+  const avail = TRAY_SIZE - pad * 2;
+  const scale = Math.min(avail / img.naturalWidth, avail / img.naturalHeight);
+  const w = Math.round(img.naturalWidth * scale);
+  const h = Math.round(img.naturalHeight * scale);
+  ctx.drawImage(img, Math.round((TRAY_SIZE - w) / 2), Math.round((TRAY_SIZE - h) / 2), w, h);
+  return canvas.toDataURL("image/png");
+}
+

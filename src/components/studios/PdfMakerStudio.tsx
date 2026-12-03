@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Download, Plus, RotateCw, Trash2, ArrowUp, ArrowDown, Sparkles, Loader2, FileText } from "lucide-react";
+import { Download, Plus, RotateCw, Trash2, ArrowUp, ArrowDown, ScanText, Loader2, FileText } from "lucide-react";
 import { SAMPLE_IMAGES, loadSampleAsWorkspaceMedia } from "../../data/samples";
 import { generatePdfDocument } from "../../services/pdfEngine";
-import { fileToWorkspaceMedia, formatBytes, requestAiAnalysis, triggerFileDownload } from "../../services/runtimeBridge";
+import { fileToWorkspaceMedia, requestAiAnalysis, triggerFileDownload } from "../../services/runtimeBridge";
 import { ExportJob, PdfPageDraft, WorkspaceMedia } from "../../types/studio";
 
 interface PdfMakerStudioProps {
@@ -13,7 +13,7 @@ interface PdfMakerStudioProps {
 export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, onExportComplete }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pages, setPages] = useState<PdfPageDraft[]>([]);
-  const [docTitle, setDocTitle] = useState("Atelier Studio Document");
+  const [docTitle, setDocTitle] = useState("Dokumen Atelier Frame");
   const [textContent, setTextContent] = useState("");
   const [pageSize, setPageSize] = useState<"A4" | "Letter" | "Fit">("A4");
   const [marginPx, setMarginPx] = useState(28);
@@ -125,7 +125,7 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
   const handleAiOcrExtract = async () => {
     const firstImg = pages.find((p) => p.kind === "image");
     if (!firstImg) {
-      setError("Add at least one image page to run AI OCR & document summary.");
+      setError("Tambahkan minimal satu halaman gambar untuk menjalankan OCR teks AI.");
       return;
     }
     setAiOcrLoading(true);
@@ -137,10 +137,10 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
         imageBase64: firstImg.dataUrl,
         mimeType: "image/jpeg",
       });
-      const block = `# ${res.headline || "Document Notes"}\n\n${res.extractedText || res.summary || ""}`;
+      const block = `# ${res.headline || "Catatan Dokumen"}\n\n${res.extractedText || res.summary || ""}`;
       setTextContent((prev) => (prev.trim() ? `${prev}\n\n${block}` : block));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "AI OCR failed.");
+      setError(err instanceof Error ? err.message : "OCR AI gagal.");
     } finally {
       setAiOcrLoading(false);
     }
@@ -148,7 +148,7 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
 
   const handleBuildPdf = async () => {
     if (pages.length === 0 && !textContent.trim()) {
-      setError("Add at least one image, PDF, or text note before generating.");
+      setError("Tambahkan minimal satu gambar, PDF, atau catatan teks sebelum membuat PDF.");
       return;
     }
     setBuilding(true);
@@ -175,7 +175,7 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
         createdAt: Date.now(),
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "PDF build failed.");
+      setError(err instanceof Error ? err.message : "Gagal membuat berkas PDF.");
     } finally {
       setBuilding(false);
     }
@@ -187,8 +187,8 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
       <div className="flex-1 flex flex-col min-w-0 studio-dot-grid">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-[#2A2E35] bg-[#181A1E]">
           <div className="text-xs font-medium text-[#F2F0EB]">
-            Live Document Layout Preview · {pages.length} media item(s)
-            {textContent.trim() ? " + Notes Page" : ""}
+            Pratinjau Tata Letak Dokumen · {pages.length} item media
+            {textContent.trim() ? " + Halaman Catatan" : ""}
           </div>
           <div className="flex items-center gap-2">
             <input
@@ -205,10 +205,10 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="min-h-[36px] px-3 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-xs font-semibold flex items-center gap-1.5"
+              className="min-h-[40px] px-3 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
-              Add Images / PDFs
+              Tambah Foto / PDF
             </button>
           </div>
         </div>
@@ -220,26 +220,25 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
                 <FileText className="w-6 h-6" />
               </div>
               <div className="space-y-1 max-w-md">
-                <h3 className="font-display text-lg font-semibold text-[#F2F0EB]">Compose & Merge PDFs</h3>
+                <h3 className="font-display text-lg font-semibold text-[#F2F0EB]">Susun &amp; Gabung PDF</h3>
                 <p className="text-xs text-[#8E939E]">
-                  Combine photos, existing PDFs, and Markdown notes. Reorder, rotate, and inspect page margins before
-                  exporting.
+                  Gabungkan foto, dokumen PDF, dan catatan teks. Urutkan, putar halaman, dan atur margin sebelum diekspor.
                 </p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap justify-center gap-2">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="min-h-[42px] px-4 rounded-lg bg-[#E85D2A] text-[#111214] text-xs font-semibold"
+                  className="min-h-[44px] px-4 rounded-lg bg-[#E85D2A] text-[#111214] text-xs font-semibold whitespace-nowrap"
                 >
-                  Select Files
+                  Pilih Berkas
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleLoadSamples()}
-                  className="min-h-[42px] px-4 rounded-lg bg-[#181A1E] border border-[#2A2E35] text-xs text-[#F2F0EB]"
+                  className="min-h-[44px] px-4 rounded-lg bg-[#181A1E] border border-[#2A2E35] text-xs text-[#F2F0EB] whitespace-nowrap"
                 >
-                  Load 2 Sample Pages
+                  Muat 2 Sampel Halaman
                 </button>
               </div>
             </div>
@@ -247,9 +246,9 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
               {pages.map((p, idx) => (
                 <div key={p.id} className="rounded-xl bg-[#181A1E] border border-[#2A2E35] p-3 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-mono-tabular text-[#8E939E]">Page {idx + 1}</span>
-                    <span className="text-[#F2F0EB] truncate max-w-[140px]">{p.name}</span>
+                  <div className="flex items-center justify-between text-xs gap-2">
+                    <span className="font-mono-tabular text-[#8E939E] shrink-0">Hal. {idx + 1}</span>
+                    <span className="text-[#F2F0EB] truncate">{p.name}</span>
                   </div>
 
                   {/* Simulated White Paper Sheet Preview */}
@@ -268,7 +267,7 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
                     ) : (
                       <div className="text-center text-[#111214] p-4 space-y-1">
                         <FileText className="w-8 h-8 mx-auto text-[#E85D2A]" />
-                        <div className="text-xs font-semibold">PDF Document</div>
+                        <div className="text-xs font-semibold">Dokumen PDF</div>
                         <div className="text-[11px] text-neutral-500 break-all">{p.name}</div>
                       </div>
                     )}
@@ -280,8 +279,8 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
                         type="button"
                         disabled={idx === 0}
                         onClick={() => movePage(idx, -1)}
-                        aria-label="Move page up"
-                        className="min-w-[34px] min-h-[34px] rounded bg-[#111214] border border-[#2A2E35] flex items-center justify-center text-[#8E939E] disabled:opacity-40"
+                        aria-label="Naikkan halaman"
+                        className="min-w-[40px] min-h-[40px] rounded bg-[#111214] border border-[#2A2E35] flex items-center justify-center text-[#8E939E] disabled:opacity-40"
                       >
                         <ArrowUp className="w-3.5 h-3.5" />
                       </button>
@@ -289,8 +288,8 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
                         type="button"
                         disabled={idx === pages.length - 1}
                         onClick={() => movePage(idx, 1)}
-                        aria-label="Move page down"
-                        className="min-w-[34px] min-h-[34px] rounded bg-[#111214] border border-[#2A2E35] flex items-center justify-center text-[#8E939E] disabled:opacity-40"
+                        aria-label="Turunkan halaman"
+                        className="min-w-[40px] min-h-[40px] rounded bg-[#111214] border border-[#2A2E35] flex items-center justify-center text-[#8E939E] disabled:opacity-40"
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
@@ -303,8 +302,8 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
                             )
                           )
                         }
-                        aria-label="Rotate page"
-                        className="min-w-[34px] min-h-[34px] rounded bg-[#111214] border border-[#2A2E35] flex items-center justify-center text-[#8E939E] hover:text-[#F2F0EB]"
+                        aria-label="Putar halaman"
+                        className="min-w-[40px] min-h-[40px] rounded bg-[#111214] border border-[#2A2E35] flex items-center justify-center text-[#8E939E] hover:text-[#F2F0EB]"
                       >
                         <RotateCw className="w-3.5 h-3.5" />
                       </button>
@@ -312,8 +311,8 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
                     <button
                       type="button"
                       onClick={() => setPages((prev) => prev.filter((x) => x.id !== p.id))}
-                      aria-label="Remove page"
-                      className="min-w-[34px] min-h-[34px] rounded bg-[#111214] border border-[#2A2E35] flex items-center justify-center text-[#8E939E] hover:text-[#DC3E3E]"
+                      aria-label="Hapus halaman"
+                      className="min-w-[40px] min-h-[40px] rounded bg-[#111214] border border-[#2A2E35] flex items-center justify-center text-[#8E939E] hover:text-[#DC3E3E]"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -327,15 +326,15 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
 
       {/* Inspector Rail */}
       <aside className="w-full lg:w-[340px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#2A2E35] bg-[#181A1E] p-4 space-y-4 overflow-y-auto">
-        <h2 className="font-display text-base font-semibold text-[#F2F0EB]">PDF Maker Settings</h2>
+        <h2 className="font-display text-base font-semibold text-[#F2F0EB]">Pengaturan PDF</h2>
 
         <div className="space-y-1.5">
-          <label className="text-xs font-medium text-[#F2F0EB]">Document Title</label>
+          <label className="text-xs font-medium text-[#F2F0EB]">Judul Dokumen</label>
           <input
             type="text"
             value={docTitle}
             onChange={(e) => setDocTitle(e.target.value)}
-            className="w-full min-h-[40px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB]"
+            className="w-full min-h-[42px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB]"
           />
         </div>
 
@@ -345,20 +344,20 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
               key={sz}
               type="button"
               onClick={() => setPageSize(sz)}
-              className={`min-h-[36px] rounded-md border text-xs font-medium ${
+              className={`min-h-[40px] rounded-md border text-xs font-medium whitespace-nowrap ${
                 pageSize === sz
                   ? "border-[#E85D2A] bg-[#E85D2A]/20 text-[#F2F0EB]"
                   : "border-[#2A2E35] bg-[#111214] text-[#8E939E]"
               }`}
             >
-              {sz}
+              {sz === "Fit" ? "Sesuai Foto" : sz}
             </button>
           ))}
         </div>
 
         <div>
           <div className="flex justify-between text-xs mb-1">
-            <span className="text-[#8E939E]">Page Margin</span>
+            <span className="text-[#8E939E]">Margin Halaman</span>
             <span className="font-mono-tabular text-[#F2F0EB]">{marginPx} pt</span>
           </div>
           <input
@@ -372,23 +371,23 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
         </div>
 
         <div className="space-y-2 border-t border-[#2A2E35] pt-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#F2F0EB]">Markdown / Text Notes Page</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[#F2F0EB]">Halaman Catatan / Teks</span>
             <button
               type="button"
               disabled={aiOcrLoading}
               onClick={() => void handleAiOcrExtract()}
-              className="text-xs text-[#E85D2A] hover:underline flex items-center gap-1"
+              className="text-xs text-[#E85D2A] hover:underline flex items-center gap-1 whitespace-nowrap"
             >
-              {aiOcrLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
-              AI OCR Page 1
+              {aiOcrLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : <ScanText className="w-3 h-3" />}
+              OCR AI Hal. 1
             </button>
           </div>
           <textarea
             rows={5}
             value={textContent}
             onChange={(e) => setTextContent(e.target.value)}
-            placeholder="# Notes or OCR text appended as clean PDF pages..."
+            placeholder="# Catatan atau teks hasil OCR yang ditambahkan ke PDF..."
             className="w-full p-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB] placeholder-[#8E939E]/50"
           />
         </div>
@@ -399,10 +398,10 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
           type="button"
           disabled={building}
           onClick={() => void handleBuildPdf()}
-          className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2"
+          className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2 whitespace-nowrap"
         >
           {building ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-          Generate & Export PDF
+          Buat &amp; Ekspor PDF
         </button>
       </aside>
     </div>

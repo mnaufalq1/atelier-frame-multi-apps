@@ -1,8 +1,8 @@
 import React, { useRef, useState } from "react";
-import { Upload, ArrowRight, Sparkles, Loader2, Laptop, Smartphone, Cpu, Monitor } from "lucide-react";
+import { Upload, ArrowRight, Laptop, Smartphone, Monitor } from "lucide-react";
 import { STUDIO_TOOLS, SAMPLE_IMAGES, loadSampleAsWorkspaceMedia } from "../data/samples";
 import { useDeviceTelemetry } from "../services/deviceTelemetry";
-import { fileToWorkspaceMedia, formatBytes, requestAiAnalysis } from "../services/runtimeBridge";
+import { fileToWorkspaceMedia, formatBytes } from "../services/runtimeBridge";
 import { ExportJob, ToolId, WorkspaceMedia } from "../types/studio";
 import { getToolIcon } from "./StudioShell";
 
@@ -20,9 +20,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const telemetry = useDeviceTelemetry();
   const dropInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [aiPrompt, setAiPrompt] = useState("");
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiAdvice, setAiAdvice] = useState<{ headline?: string; summary?: string; tool?: ToolId } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const totalSavedBytes = exportHistory.reduce((acc, j) => {
@@ -43,29 +40,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         onLaunchTool("photo-studio", media);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not open file.");
-    }
-  };
-
-  const handleSmartRoute = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!aiPrompt.trim()) return;
-    setAiLoading(true);
-    setError(null);
-    try {
-      const result = await requestAiAnalysis({
-        prompt: aiPrompt.trim(),
-        contextTool: "dashboard",
-      });
-      setAiAdvice({
-        headline: result.headline,
-        summary: result.summary,
-        tool: result.recommendedTool,
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "AI router unavailable. Check your API key in Settings.");
-    } finally {
-      setAiLoading(false);
+      setError(err instanceof Error ? err.message : "Gagal membuka berkas yang dipilih.");
     }
   };
 
@@ -77,7 +52,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-[1320px] w-full mx-auto space-y-6">
-      {/* Studio Overview & Native Target Header */}
+      {/* Ringkasan Studio */}
       <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-[#2A2E35] pb-5">
         <div className="space-y-2 max-w-2xl">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[#8E939E]">
@@ -91,70 +66,53 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               Mobile
             </span>
             <span aria-hidden="true">·</span>
-            <span>Works Offline &amp; Online</span>
+            <span>Siap Offline &amp; Online</span>
           </div>
           <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-[#F2F0EB]">
-            Photo, Video &amp; Media Studio
+            Studio Foto, Video &amp; Media
           </h1>
           <p className="text-sm text-[#8E939E] leading-relaxed">
-            Edit photos, remove backgrounds, trim clips, build PDFs, and save social videos—preview every pixel before
-            exporting.
+            Sunting foto, hapus latar belakang, potong klip video, susun dokumen PDF, dan simpan video sosial media
+            dengan pratinjau langsung sebelum ekspor.
           </p>
         </div>
 
-        {/* Session Summary (Unboxed, Tabular Numerals) */}
+        {/* Ringkasan Sesi (Angka Tabular) */}
         <div className="flex items-center gap-6 shrink-0 border-t lg:border-t-0 pt-3 lg:pt-0 border-[#2A2E35]">
           <div>
-            <div className="text-[11px] text-[#8E939E]">Processed Jobs</div>
+            <div className="text-[11px] text-[#8E939E]">Tugas Selesai</div>
             <div className="font-mono-tabular text-xl font-semibold text-[#F2F0EB]">{exportHistory.length}</div>
           </div>
           <div className="h-8 w-px bg-[#2A2E35]" />
           <div>
-            <div className="text-[11px] text-[#8E939E]">Space Saved</div>
+            <div className="text-[11px] text-[#8E939E]">Ruang Dihemat</div>
             <div className="font-mono-tabular text-xl font-semibold text-[#2E9E66]">
               {formatBytes(totalSavedBytes)}
             </div>
           </div>
           <div className="h-8 w-px bg-[#2A2E35]" />
           <div>
-            <div className="text-[11px] text-[#8E939E]">App Mode</div>
+            <div className="text-[11px] text-[#8E939E]">Mode Aplikasi</div>
             <div className="text-xs font-medium text-[#F2F0EB] max-w-[150px] truncate">{runtimeLabel}</div>
           </div>
         </div>
       </section>
 
-      {/* Compact Host Device Summary Strip */}
-      <section className="rounded-xl border border-[#2A2E35] bg-[#181A1E] px-4 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+      {/* Ringkasan Perangkat Inti */}
+      <section className="rounded-xl border border-[#2A2E35] bg-[#181A1E] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
           <div className="flex items-center gap-1.5 text-[#F2F0EB] font-semibold">
-            <Cpu className="w-3.5 h-3.5 text-[#E85D2A]" />
-            <span>Your Device</span>
+            <Monitor className="w-3.5 h-3.5 text-[#E85D2A]" />
+            <span>Perangkat Anda</span>
           </div>
           <span className="text-[#2A2E35]" aria-hidden="true">|</span>
           <div className="flex items-center gap-1.5 text-[#8E939E]">
-            <span>OS</span>
-            <span className="text-[#F2F0EB] font-medium">{telemetry ? telemetry.osName : "Detecting..."}</span>
+            <span>Sistem</span>
+            <span className="text-[#F2F0EB] font-medium">{telemetry ? telemetry.osName : "Mendeteksi..."}</span>
           </div>
           <span aria-hidden="true" className="text-[#3A404A]">·</span>
           <div className="flex items-center gap-1.5 text-[#8E939E]">
-            <span>CPU</span>
-            <span className="font-mono-tabular text-[#F2F0EB]">
-              {telemetry ? `${telemetry.cpuCores} Cores` : "—"}
-            </span>
-          </div>
-          <span aria-hidden="true" className="text-[#3A404A]">·</span>
-          <div className="flex items-center gap-1.5 text-[#8E939E]">
-            <span>RAM</span>
-            <span className="font-mono-tabular text-[#F2F0EB]">{telemetry?.ramLabel || "—"}</span>
-          </div>
-          <span aria-hidden="true" className="text-[#3A404A]">·</span>
-          <div className="flex items-center gap-1.5 text-[#8E939E]">
-            <span>Graphics</span>
-            <span className="text-[#F2F0EB] max-w-[160px] truncate">{telemetry?.gpuRenderer || "—"}</span>
-          </div>
-          <span aria-hidden="true" className="text-[#3A404A]">·</span>
-          <div className="flex items-center gap-1.5 text-[#8E939E]">
-            <Monitor className="w-3.5 h-3.5 text-[#8E939E]" />
+            <span>Layar</span>
             <span className="font-mono-tabular text-[#F2F0EB]">
               {telemetry ? telemetry.screenResolution : "—"}
             </span>
@@ -164,14 +122,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         <button
           type="button"
           onClick={() => onLaunchTool("settings")}
-          className="text-xs font-medium text-[#E85D2A] hover:underline whitespace-nowrap self-start lg:self-auto"
+          className="text-xs font-medium text-[#E85D2A] hover:underline whitespace-nowrap min-h-[32px] inline-flex items-center"
         >
-          Full Specs →
+          Detail →
         </button>
       </section>
 
-      {/* Universal Dropzone + AI Task Router Split */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+      {/* Dropzone Media Universal */}
+      <section>
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -183,17 +141,19 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             setDragging(false);
             void handleIncomingFiles(e.dataTransfer.files);
           }}
-          className={`lg:col-span-7 rounded-xl border border-dashed p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-colors ${
+          className={`rounded-xl border border-dashed p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-colors ${
             dragging
               ? "border-[#E85D2A] bg-[#E85D2A]/10"
               : "border-[#2A2E35] bg-[#181A1E] hover:border-[#3D434E]"
           }`}
         >
-          <div className="space-y-1.5">
-            <h2 className="font-display text-lg font-semibold text-[#F2F0EB]">Universal File Dropzone</h2>
-            <p className="text-xs text-[#8E939E] max-w-md">
-              Drop an image, video, or PDF. Atelier Frame auto-detects the format and opens a live interactive preview.
+          <div className="space-y-1">
+            <h2 className="font-display text-lg font-semibold text-[#F2F0EB]">Dropzone Media Universal</h2>
+            <p className="text-xs text-[#8E939E] max-w-xl leading-relaxed">
+              Pilih atau seret gambar, video, maupun dokumen PDF dari perangkat. Studio akan mendeteksi formatnya
+              secara otomatis dan langsung membuka pratinjau.
             </p>
+            {error && <p className="text-xs text-[#DC3E3E] pt-1">{error}</p>}
           </div>
           <input
             ref={dropInputRef}
@@ -208,77 +168,19 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           <button
             type="button"
             onClick={() => dropInputRef.current?.click()}
-            className="min-h-[44px] px-4 py-2.5 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] font-semibold text-sm flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+            className="min-h-[44px] w-full sm:w-auto px-5 py-2.5 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] font-semibold text-sm flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors"
           >
             <Upload className="w-4 h-4" />
-            Import Media
+            Impor Media
           </button>
-        </div>
-
-        {/* AI Smart Task Router */}
-        <div className="lg:col-span-5 rounded-xl border border-[#2A2E35] bg-[#181A1E] p-5 flex flex-col justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-semibold text-[#F2F0EB] flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#E85D2A]" />
-                AI Studio Task Router
-              </h2>
-              <button
-                type="button"
-                onClick={() => onLaunchTool("settings")}
-                className="text-xs text-[#8E939E] hover:text-[#F2F0EB] underline underline-offset-4"
-              >
-                API Settings
-              </button>
-            </div>
-            <p className="text-xs text-[#8E939E]">
-              Describe your goal to get a tool recommendation and parameter advice.
-            </p>
-          </div>
-
-          <form onSubmit={handleSmartRoute} className="flex gap-2">
-            <input
-              type="text"
-              value={aiPrompt}
-              onChange={(e) => setAiPrompt(e.target.value)}
-              placeholder="e.g. Download a Pinterest or TikTok reel..."
-              className="flex-1 min-w-0 min-h-[44px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-sm text-[#F2F0EB] placeholder-[#8E939E]/60 focus:outline-none focus:border-[#E85D2A]"
-            />
-            <button
-              type="submit"
-              disabled={aiLoading || !aiPrompt.trim()}
-              className="min-h-[44px] px-4 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-sm font-medium text-[#F2F0EB] disabled:opacity-50 whitespace-nowrap shrink-0 flex items-center gap-1.5"
-            >
-              {aiLoading ? <Loader2 className="w-4 h-4 animate-spin text-[#E85D2A]" /> : "Route"}
-            </button>
-          </form>
-
-          {aiAdvice && (
-            <div className="pt-2 border-t border-[#2A2E35] flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-[#F2F0EB] truncate">{aiAdvice.headline}</div>
-                <div className="text-xs text-[#8E939E] line-clamp-2">{aiAdvice.summary}</div>
-              </div>
-              {aiAdvice.tool && (
-                <button
-                  type="button"
-                  onClick={() => onLaunchTool(aiAdvice.tool!)}
-                  className="px-3 py-1.5 min-h-[36px] rounded-md bg-[#E85D2A] text-[#111214] text-xs font-semibold whitespace-nowrap shrink-0"
-                >
-                  Open Studio
-                </button>
-              )}
-            </div>
-          )}
-          {error && <p className="text-xs text-[#DC3E3E]">{error}</p>}
         </div>
       </section>
 
-      {/* 10 Studio Modules Grid */}
+      {/* Kisi 10 Studio Kreatif */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-xl font-semibold text-[#F2F0EB]">All 10 Creative Studios</h2>
-          <span className="text-xs text-[#8E939E]">Live preview before export</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-xl font-semibold text-[#F2F0EB]">Semua Studio Kreatif</h2>
+          <span className="text-xs text-[#8E939E]">Pratinjau langsung sebelum ekspor</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
@@ -290,38 +192,36 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 key={tool.id}
                 className="rounded-xl bg-[#181A1E] border border-[#2A2E35] hover:border-[#3D434E] p-4 flex flex-col justify-between gap-4 transition-colors"
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <div className="w-10 h-10 rounded-lg bg-[#202328] border border-[#2A2E35] flex items-center justify-center text-[#E85D2A] shrink-0">
-                      <Icon className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-semibold text-[#F2F0EB]">{tool.name}</h3>
-                      <p className="text-xs text-[#8E939E] mt-1 leading-relaxed">{tool.shortDesc}</p>
-                    </div>
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-[#202328] border border-[#2A2E35] flex items-center justify-center text-[#E85D2A] shrink-0">
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-[#F2F0EB]">{tool.name}</h3>
+                    <p className="text-xs text-[#8E939E] mt-1 leading-relaxed">{tool.shortDesc}</p>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-[#2A2E35]/70">
+                <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-[#2A2E35]/70">
                   {canQuickSample ? (
                     <button
                       type="button"
                       onClick={() => void quickLoadSampleTo(tool.id, index % SAMPLE_IMAGES.length)}
-                      className="text-xs text-[#8E939E] hover:text-[#F2F0EB] min-h-[36px] inline-flex items-center"
+                      className="text-xs text-[#8E939E] hover:text-[#F2F0EB] min-h-[44px] inline-flex items-center whitespace-nowrap"
                     >
-                      Try with Sample
+                      Coba Sampel
                     </button>
                   ) : (
-                    <span className="text-xs text-[#8E939E]">
-                      {tool.id === "video-downloader" ? "YT · TT · IG · FB · Pin" : "On-Device Ready"}
+                    <span className="text-xs text-[#8E939E] truncate">
+                      {tool.id === "video-downloader" ? "YT · TT · IG · FB · Pin" : "Siap di Perangkat"}
                     </span>
                   )}
                   <button
                     type="button"
                     onClick={() => onLaunchTool(tool.id)}
-                    className="min-h-[36px] px-3 rounded-lg bg-[#202328] hover:bg-[#E85D2A] text-[#F2F0EB] hover:text-[#111214] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    className="min-h-[44px] px-4 rounded-lg bg-[#202328] hover:bg-[#E85D2A] text-[#F2F0EB] hover:text-[#111214] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                   >
-                    Open
+                    Buka
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>

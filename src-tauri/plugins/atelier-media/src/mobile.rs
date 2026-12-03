@@ -64,5 +64,26 @@ impl<R: Runtime> AtelierMedia<R> {
             .run_mobile_plugin("saveExportedFile", payload)
             .map_err(Into::into)
     }
+
+    pub fn check_app_permissions(&self) -> crate::Result<AppPermissionsStatus> {
+        self.0
+            .run_mobile_plugin("checkAppPermissions", ())
+            .map_err(Into::into)
+    }
+
+    pub fn request_app_permissions(&self) -> crate::Result<AppPermissionsStatus> {
+        self.0
+            .run_mobile_plugin("requestAppPermissions", ())
+            .map_err(Into::into)
+    }
+
+    pub fn add_whatsapp_sticker_pack(
+        &self,
+        payload: AddWhatsAppStickerPackRequest,
+    ) -> crate::Result<AddWhatsAppStickerPackResponse> {
+        self.0
+            .run_mobile_plugin("addWhatsAppStickerPack", payload)
+            .map_err(Into::into)
+    }
 }
 

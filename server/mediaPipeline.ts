@@ -164,18 +164,25 @@ export async function inspectMediaUnified(
           )
         ).sort((a, b) => b - a);
 
-        // Find best playable progressive MP4 for quick inline preview
-        const previewProgressive = formats
-          .filter(
-            (f) =>
-              f.url &&
-              f.vcodec &&
-              f.vcodec !== "none" &&
-              f.acodec &&
-              f.acodec !== "none" &&
-              (f.ext === "mp4" || f.protocol === "https")
-          )
+        // Find best browser-playable progressive MP4 (prefer H.264/AVC over HEVC/ByteVC1)
+        const isPlayableCodec = (vcodec?: string) => {
+          const v = (vcodec || "").toLowerCase();
+          return !v.includes("hev") && !v.includes("h265") && !v.includes("265") && !v.includes("bytevc");
+        };
+        const progressiveMp4s = formats.filter(
+          (f) =>
+            f.url &&
+            f.vcodec &&
+            f.vcodec !== "none" &&
+            f.acodec &&
+            f.acodec !== "none" &&
+            (f.ext === "mp4" || f.protocol === "https")
+        );
+        const h264Preview = progressiveMp4s
+          .filter((f) => isPlayableCodec(f.vcodec))
           .sort((a, b) => (b.height || 0) - (a.height || 0))[0];
+        const previewProgressive =
+          h264Preview || progressiveMp4s.sort((a, b) => (b.height || 0) - (a.height || 0))[0];
 
         const fallbackVideoUrl =
           previewProgressive?.url ||

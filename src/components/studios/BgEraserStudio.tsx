@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Download,
-  Sparkles,
   Loader2,
   RefreshCw,
   ArrowRight,
@@ -264,8 +263,8 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
     return (
       <MediaDropPrompt
         mode="image"
-        title="Background Eraser & Cutout Lab"
-        description="Isolate subjects cleanly with on-device Neural Segmentation, Gemini AI Cutout, or touch up every detail using the Erase Brush, Restore Brush, and Magic Wand."
+        title="Penghapus Latar & Potong Subjek"
+        description="Pisahkan subjek secara rapi dengan Neural AI lokal, AI Gemini, atau rapikan detail tepi dengan kuas hapus, pulihkan, dan tongkat seleksi."
         onMediaLoaded={onMediaChange}
       />
     );
@@ -274,7 +273,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
   const handleNeuralCutout = async () => {
     setNeuralLoading(true);
     setError(null);
-    setNeuralProgress({ pct: 5, label: "Starting neural subject segmentation..." });
+    setNeuralProgress({ pct: 5, label: "Memulai pemisahan subjek..." });
     try {
       const res = await removeBackgroundNeural(media.dataUrl, (pct, label) => {
         setNeuralProgress({ pct, label });
@@ -288,8 +287,8 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
     } catch (err) {
       setError(
         err instanceof Error
-          ? `Neural segmentation could not complete (${err.message}). Try Local Matte + Manual Brush or Gemini AI.`
-          : "Neural segmentation failed."
+          ? `Pemisahan otomatis gagal (${err.message}). Coba Mode Tepian Lokal + Kuas Manual atau AI Gemini.`
+          : "Pemisahan latar gagal."
       );
     } finally {
       setNeuralLoading(false);
@@ -313,7 +312,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
       setOutBytes(comp.estimatedBytes);
       await loadCutoutIntoBuffers(media.dataUrl, alphaPng, true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "AI cutout failed.");
+      setError(err instanceof Error ? err.message : "Pemotongan AI gagal.");
     } finally {
       setAiLoading(false);
     }
@@ -335,7 +334,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
       setOutBytes(res.estimatedBytes);
       await loadCutoutIntoBuffers(media.dataUrl, res.cutoutPngDataUrl, true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Local matte failed.");
+      setError(err instanceof Error ? err.message : "Pemotongan tepi lokal gagal.");
     }
   };
 
@@ -519,12 +518,12 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
 
   const sourceTagText =
     cutoutSourceLabel === "neural"
-      ? "Neural AI Cutout"
+      ? "Potongan Neural"
       : cutoutSourceLabel === "gemini"
-        ? "Gemini AI Cutout"
+        ? "Potongan AI Gemini"
         : cutoutSourceLabel === "manual"
-          ? "Manual Edit"
-          : "Safe Matte Preview";
+          ? "Edit Manual"
+          : "Pratinjau Transparan";
 
   const brushRingPx = Math.max(
     8,
@@ -544,24 +543,24 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
             <button
               type="button"
               onClick={() => setStageMode("compare")}
-              className={`min-h-[36px] px-3 rounded-md text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-h-[38px] px-3 rounded-md text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                 stageMode === "compare" ? "bg-[#202328] text-[#F2F0EB]" : "text-[#8E939E] hover:text-[#F2F0EB]"
               }`}
             >
               <Columns2 className="w-3.5 h-3.5" />
-              Split Compare
+              Bandingkan
             </button>
             <button
               type="button"
               onClick={() => setStageMode("manual")}
-              className={`min-h-[36px] px-3 rounded-md text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-h-[38px] px-3 rounded-md text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                 stageMode === "manual"
                   ? "bg-[#E85D2A] text-[#111214] font-semibold"
                   : "text-[#8E939E] hover:text-[#F2F0EB]"
               }`}
             >
               <Eraser className="w-3.5 h-3.5" />
-              Manual Touch-Up
+              Kuas Manual
             </button>
           </div>
 
@@ -570,38 +569,38 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
               <button
                 type="button"
                 onClick={() => setManualTool("erase")}
-                className={`min-h-[36px] px-2.5 rounded-md border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                className={`min-h-[38px] px-2.5 rounded-md border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
                   manualTool === "erase"
                     ? "border-[#E85D2A] bg-[#E85D2A]/15 text-[#F2F0EB]"
                     : "border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB]"
                 }`}
               >
                 <Eraser className="w-3.5 h-3.5 text-[#E85D2A]" />
-                Erase
+                Hapus
               </button>
               <button
                 type="button"
                 onClick={() => setManualTool("restore")}
-                className={`min-h-[36px] px-2.5 rounded-md border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                className={`min-h-[38px] px-2.5 rounded-md border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
                   manualTool === "restore"
                     ? "border-[#2E9E66] bg-[#2E9E66]/15 text-[#F2F0EB]"
                     : "border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB]"
                 }`}
               >
                 <Paintbrush className="w-3.5 h-3.5 text-[#2E9E66]" />
-                Restore
+                Pulihkan
               </button>
               <button
                 type="button"
                 onClick={() => setManualTool("wand")}
-                className={`min-h-[36px] px-2.5 rounded-md border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                className={`min-h-[38px] px-2.5 rounded-md border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
                   manualTool === "wand"
                     ? "border-[#E85D2A] bg-[#E85D2A]/15 text-[#F2F0EB]"
                     : "border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB]"
                 }`}
               >
                 <Wand2 className="w-3.5 h-3.5 text-[#E85D2A]" />
-                Magic Wand
+                Seleksi
               </button>
 
               <span className="w-px h-5 bg-[#2A2E35] mx-0.5 hidden sm:inline-block" aria-hidden="true" />
@@ -610,8 +609,8 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
                 type="button"
                 disabled={historyMeta.idx <= 0}
                 onClick={handleUndo}
-                aria-label="Undo edit"
-                className="min-h-[36px] min-w-[36px] px-2 rounded-md border border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB] disabled:opacity-40 flex items-center justify-center"
+                aria-label="Urungkan"
+                className="min-h-[38px] min-w-[38px] px-2 rounded-md border border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB] disabled:opacity-40 flex items-center justify-center"
               >
                 <Undo2 className="w-3.5 h-3.5" />
               </button>
@@ -619,16 +618,16 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
                 type="button"
                 disabled={historyMeta.idx >= historyMeta.len - 1}
                 onClick={handleRedo}
-                aria-label="Redo edit"
-                className="min-h-[36px] min-w-[36px] px-2 rounded-md border border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB] disabled:opacity-40 flex items-center justify-center"
+                aria-label="Ulangi"
+                className="min-h-[38px] min-w-[38px] px-2 rounded-md border border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB] disabled:opacity-40 flex items-center justify-center"
               >
                 <Redo2 className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => setShowAlphaGrid((v) => !v)}
-                aria-label="Toggle alpha grid"
-                className={`min-h-[36px] min-w-[36px] px-2 rounded-md border flex items-center justify-center ${
+                aria-label="Tampilkan kotak transparan"
+                className={`min-h-[38px] min-w-[38px] px-2 rounded-md border flex items-center justify-center ${
                   showAlphaGrid
                     ? "border-[#E85D2A] text-[#F2F0EB] bg-[#E85D2A]/15"
                     : "border-[#2A2E35] text-[#8E939E] bg-[#111214]"
@@ -646,10 +645,10 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
             <SplitCompareCanvas
               beforeSrc={media.dataUrl}
               afterSrc={previewUrl}
-              beforeLabel="Original"
+              beforeLabel="Asli"
               afterLabel={sourceTagText}
               checkerboard={true}
-              clickHint="Run Auto Remove Background (Neural) for clean subject isolation, or switch to Manual Touch-Up to paint Erase/Restore."
+              clickHint="Jalankan Hapus Latar Otomatis atau masuk ke Kuas Manual untuk merapikan tepi."
               footerMeta={`PNG Alpha · ~${formatBytes(outBytes)}`}
             />
           </div>
@@ -696,10 +695,10 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-t border-[#2A2E35] bg-[#181A1E] text-xs text-[#8E939E]">
               <span>
                 {manualTool === "erase"
-                  ? "Drag over any background area to erase cleanly to alpha."
+                  ? "Usap bagian latar yang ingin dihapus menjadi transparan."
                   : manualTool === "restore"
-                    ? "Drag over erased subject details to restore original pixels."
-                    : "Tap any residual background pocket to flood-erase matching connected pixels."}
+                    ? "Usap bagian subjek yang terhapus untuk memulihkannya."
+                    : "Ketuk area latar yang tersisa untuk menghapus warna serupa sekaligus."}
               </span>
               <span className="font-mono-tabular text-[#F2F0EB]">PNG Alpha · ~{formatBytes(outBytes)}</span>
             </div>
@@ -709,18 +708,18 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
 
       {/* Right Control Sidebar */}
       <aside className="w-full lg:w-[330px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#2A2E35] bg-[#181A1E] p-4 space-y-4 overflow-y-auto">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="font-display text-base font-semibold text-[#F2F0EB]">Background Eraser</h2>
-            <p className="text-xs text-[#8E939E] truncate max-w-[180px]">{media.name}</p>
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="font-display text-base font-semibold text-[#F2F0EB]">Penghapus Latar</h2>
+            <p className="text-xs text-[#8E939E] truncate">{media.name}</p>
           </div>
           <button
             type="button"
             onClick={() => onMediaChange(null)}
-            className="min-h-[38px] px-2.5 rounded-md border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1"
+            className="min-h-[40px] px-3 rounded-md border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            <RefreshCw className="w-3 h-3" />
-            Replace
+            <RefreshCw className="w-3.5 h-3.5" />
+            Ganti
           </button>
         </div>
 
@@ -730,28 +729,28 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
             type="button"
             disabled={neuralLoading || aiLoading}
             onClick={() => void handleNeuralCutout()}
-            className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-60 text-xs font-semibold text-[#111214] flex items-center justify-center gap-2 transition-colors"
+            className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-60 text-xs font-semibold text-[#111214] flex items-center justify-center gap-2 whitespace-nowrap transition-colors"
           >
             {neuralLoading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Removing Background...
+                Menghapus Latar...
               </>
             ) : (
               <>
                 <Cpu className="w-4 h-4" />
-                Auto Remove Background (Neural AI)
+                Hapus Latar Otomatis (Lokal)
               </>
             )}
           </button>
 
           {neuralLoading && neuralProgress && (
-            <div className="rounded-lg bg-[#111214] border border-[#2A2E35] p-2.5 space-y-1.5">
+            <div className="pt-1 space-y-1.5">
               <div className="flex justify-between text-[11px] text-[#8E939E]">
                 <span className="truncate">{neuralProgress.label}</span>
                 <span className="font-mono-tabular text-[#F2F0EB]">{neuralProgress.pct}%</span>
               </div>
-              <div className="w-full h-1.5 bg-[#202328] rounded-sm overflow-hidden">
+              <div className="w-full h-1.5 bg-[#111214] rounded-sm overflow-hidden">
                 <div className="h-full bg-[#E85D2A] transition-all" style={{ width: `${neuralProgress.pct}%` }} />
               </div>
             </div>
@@ -761,17 +760,17 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
             type="button"
             disabled={aiLoading || neuralLoading}
             onClick={() => void handleAiCutout()}
-            className="w-full min-h-[42px] rounded-lg border border-[#2A2E35] bg-[#202328] hover:bg-[#2A2E35] disabled:opacity-50 text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-2 transition-colors"
+            className="w-full min-h-[44px] rounded-lg border border-[#2A2E35] bg-[#202328] hover:bg-[#2A2E35] disabled:opacity-50 text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-2 whitespace-nowrap transition-colors"
           >
             {aiLoading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin text-[#E85D2A]" />
-                Gemini Segmenting...
+                Memotong dengan Gemini...
               </>
             ) : (
               <>
-                <Sparkles className="w-3.5 h-3.5 text-[#E85D2A]" />
-                Gemini AI Cutout (Cloud API)
+                <Wand2 className="w-3.5 h-3.5 text-[#E85D2A]" />
+                Potong Latar AI Gemini
               </>
             )}
           </button>
@@ -779,24 +778,24 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
 
         {/* Manual Touch-Up Tool Settings */}
         <div className="space-y-3 border-t border-[#2A2E35] pt-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#F2F0EB]">Manual Touch-Up Brush</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#F2F0EB]">Kuas Sentuh Manual</span>
             <button
               type="button"
               onClick={() => void handleResetToOriginal()}
-              className="text-[11px] text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1"
+              className="text-[11px] text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1 whitespace-nowrap"
             >
               <RotateCcw className="w-3 h-3" />
-              Restore Full Photo
+              Pulihkan Foto Asli
             </button>
           </div>
 
           <div className="grid grid-cols-3 gap-1.5">
             {(
               [
-                { id: "erase", label: "Erase", icon: Eraser },
-                { id: "restore", label: "Restore", icon: Paintbrush },
-                { id: "wand", label: "Wand", icon: Wand2 },
+                { id: "erase", label: "Hapus", icon: Eraser },
+                { id: "restore", label: "Pulihkan", icon: Paintbrush },
+                { id: "wand", label: "Seleksi", icon: Wand2 },
               ] as const
             ).map((t) => {
               const Icon = t.icon;
@@ -809,7 +808,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
                     setStageMode("manual");
                     setManualTool(t.id);
                   }}
-                  className={`min-h-[42px] rounded-md border text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`min-h-[44px] rounded-md border text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
                     active
                       ? "border-[#E85D2A] bg-[#E85D2A]/18 text-[#F2F0EB]"
                       : "border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB]"
@@ -825,7 +824,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
           {manualTool === "wand" ? (
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="text-[#8E939E]">Magic Wand Tolerance</span>
+                <span className="text-[#8E939E]">Toleransi Seleksi</span>
                 <span className="font-mono-tabular text-[#F2F0EB]">{wandTolerance}%</span>
               </div>
               <input
@@ -841,7 +840,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
             <>
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="text-[#8E939E]">Brush Size</span>
+                  <span className="text-[#8E939E]">Ukuran Kuas</span>
                   <span className="font-mono-tabular text-[#F2F0EB]">{brushSize} px</span>
                 </div>
                 <input
@@ -855,7 +854,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
               </div>
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="text-[#8E939E]">Brush Softness</span>
+                  <span className="text-[#8E939E]">Kelembutan Kuas</span>
                   <span className="font-mono-tabular text-[#F2F0EB]">{brushSoftness}%</span>
                 </div>
                 <input
@@ -873,19 +872,19 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
 
         {/* Edge-Safe Color Flood Matte (Secondary / Studio Solid Backdrops) */}
         <div className="space-y-2.5 border-t border-[#2A2E35] pt-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#F2F0EB]">Edge-Safe Backdrop Key</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[#F2F0EB]">Hapus Latar Polos Tepi</span>
             <button
               type="button"
               onClick={() => void handleApplyLocalMatte()}
-              className="text-[11px] font-semibold text-[#E85D2A] hover:underline"
+              className="text-[11px] font-semibold text-[#E85D2A] hover:underline whitespace-nowrap"
             >
-              Re-key Corners
+              Ulangi Sudut
             </button>
           </div>
           <div>
             <div className="flex justify-between text-xs mb-1">
-              <span className="text-[#8E939E]">Tolerance</span>
+              <span className="text-[#8E939E]">Toleransi</span>
               <span className="font-mono-tabular text-[#F2F0EB]">{tolerance}%</span>
             </div>
             <input
@@ -903,7 +902,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
           </div>
           <div>
             <div className="flex justify-between text-xs mb-1">
-              <span className="text-[#8E939E]">Edge Feather</span>
+              <span className="text-[#8E939E]">Haluskan Tepi</span>
               <span className="font-mono-tabular text-[#F2F0EB]">{feather} px</span>
             </div>
             <input
@@ -923,22 +922,22 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
 
         {/* Backdrop Replacement */}
         <div className="space-y-2 border-t border-[#2A2E35] pt-3">
-          <div className="text-xs font-medium text-[#F2F0EB]">Replacement Backdrop</div>
+          <div className="text-xs font-medium text-[#F2F0EB]">Latar Pengganti</div>
           <div className="grid grid-cols-5 gap-1.5">
             {(
               [
                 { id: "transparent", label: "Alpha" },
-                { id: "white", label: "White" },
-                { id: "darkroom", label: "Dark" },
+                { id: "white", label: "Putih" },
+                { id: "darkroom", label: "Gelap" },
                 { id: "sage", label: "Sage" },
-                { id: "custom", label: "Custom" },
+                { id: "custom", label: "Kustom" },
               ] as const
             ).map((b) => (
               <button
                 key={b.id}
                 type="button"
                 onClick={() => setBackdrop(b.id)}
-                className={`min-h-[38px] rounded-md border text-[11px] font-medium ${
+                className={`min-h-[40px] rounded-md border text-[11px] font-medium whitespace-nowrap ${
                   backdrop === b.id
                     ? "border-[#E85D2A] bg-[#E85D2A]/20 text-[#F2F0EB]"
                     : "border-[#2A2E35] bg-[#111214] text-[#8E939E]"
@@ -972,9 +971,9 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
               dataUrl: url,
             });
           }}
-          className="w-full min-h-[44px] rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-2"
+          className="w-full min-h-[44px] rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-2 whitespace-nowrap"
         >
-          Send Cutout to WA Sticker Maker
+          Jadikan Stiker WhatsApp
           <ArrowRight className="w-3.5 h-3.5 text-[#E85D2A]" />
         </button>
 
@@ -982,10 +981,10 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
           type="button"
           disabled={!previewUrl && !cutoutUrl}
           onClick={handleExport}
-          className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2"
+          className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2 whitespace-nowrap"
         >
           <Download className="w-4 h-4" />
-          Export Cutout PNG
+          Ekspor PNG Transparan
         </button>
       </aside>
     </div>

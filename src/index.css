@@ -56,8 +56,8 @@
 
 .studio-dot-grid {
   background-color: #111214;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
-  background-size: 20px 20px;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+  background-size: 22px 22px;
 }
 
 .alpha-checkerboard {

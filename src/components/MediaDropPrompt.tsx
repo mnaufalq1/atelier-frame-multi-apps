@@ -41,7 +41,7 @@ export const MediaDropPrompt: React.FC<MediaDropPromptProps> = ({
         onMediaLoaded(converted[0]);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load selected file.");
+      setError(err instanceof Error ? err.message : "Gagal memuat berkas yang dipilih.");
     }
   };
 
@@ -56,7 +56,7 @@ export const MediaDropPrompt: React.FC<MediaDropPromptProps> = ({
         onMediaLoaded(media);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load sample.");
+      setError(err instanceof Error ? err.message : "Gagal memuat sampel studio.");
     } finally {
       setLoadingSample(null);
     }
@@ -69,7 +69,7 @@ export const MediaDropPrompt: React.FC<MediaDropPromptProps> = ({
       const media = await generateSampleVideoMedia();
       onMediaLoaded(media);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not generate sample video.");
+      setError(err instanceof Error ? err.message : "Gagal membuat video uji.");
     } finally {
       setLoadingSample(null);
     }
@@ -121,7 +121,7 @@ export const MediaDropPrompt: React.FC<MediaDropPromptProps> = ({
             className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] font-semibold text-sm transition-colors whitespace-nowrap"
           >
             <Upload className="w-4 h-4" />
-            {allowMultiple ? "Select Files from Device" : "Select File from Device"}
+            {allowMultiple ? "Pilih Berkas dari Perangkat" : "Pilih Berkas dari Perangkat"}
           </button>
 
           {error && <p className="mt-4 text-xs text-[#DC3E3E]">{error}</p>}
@@ -129,9 +129,9 @@ export const MediaDropPrompt: React.FC<MediaDropPromptProps> = ({
 
         {/* Sample Media Starters */}
         <div className="space-y-3">
-          <div className="flex items-center justify-between text-xs text-[#8E939E]">
-            <span>Or load a studio sample to preview tools immediately</span>
-            <span>Local-first · Zero upload wait</span>
+          <div className="flex items-center justify-between gap-2 text-xs text-[#8E939E]">
+            <span>Atau pakai sampel studio untuk pratinjau cepat</span>
+            <span className="hidden sm:inline">Proses lokal · Tanpa tunggu unggah</span>
           </div>
 
           {mode === "video" ? (
@@ -139,16 +139,16 @@ export const MediaDropPrompt: React.FC<MediaDropPromptProps> = ({
               type="button"
               disabled={loadingSample !== null}
               onClick={() => void handleSampleVideo()}
-              className="w-full min-h-[52px] px-4 py-3 rounded-lg bg-[#181A1E] border border-[#2A2E35] hover:border-[#E85D2A]/60 flex items-center justify-between text-left transition-colors"
+              className="w-full min-h-[52px] px-4 py-3 rounded-lg bg-[#181A1E] border border-[#2A2E35] hover:border-[#E85D2A]/60 flex items-center justify-between gap-3 text-left transition-colors"
             >
               <div>
-                <div className="text-sm font-medium text-[#F2F0EB]">Generate 3s Studio Test Reel (640×360 WebM)</div>
-                <div className="text-xs text-[#8E939E]">Synthesized locally in seconds for trim, LUT, GIF & WAV testing</div>
+                <div className="text-sm font-medium text-[#F2F0EB]">Buat Video Uji 3 Detik (640×360 WebM)</div>
+                <div className="text-xs text-[#8E939E]">Dibuat otomatis di perangkat untuk uji potong, filter warna, GIF &amp; WAV</div>
               </div>
               {loadingSample === "sample-video" ? (
-                <Loader2 className="w-4 h-4 animate-spin text-[#E85D2A]" />
+                <Loader2 className="w-4 h-4 animate-spin text-[#E85D2A] shrink-0" />
               ) : (
-                <span className="text-xs font-medium text-[#E85D2A] whitespace-nowrap">Load Reel →</span>
+                <span className="text-xs font-medium text-[#E85D2A] whitespace-nowrap shrink-0">Muat Video →</span>
               )}
             </button>
           ) : (

@@ -32,9 +32,9 @@ export const QueueView: React.FC<QueueViewProps> = ({ tasks, onLaunchTool, onOpe
             <Activity className="w-4 h-4" />
             <span>Antrean Proses Aktif</span>
           </div>
-          <h1 className="font-display text-2xl font-bold text-[#F2F0EB]">Queue</h1>
+          <h1 className="font-display text-2xl font-bold text-[#F2F0EB]">Antrean</h1>
           <p className="text-sm text-[#8E939E]">
-            Pantau proses unduhan video multiplatform, rendering timeline, dan konversi berkas yang sedang berjalan.
+            Pantau proses unduhan video, rendering timeline, dan konversi berkas yang sedang berjalan.
           </p>
         </div>
 
@@ -43,7 +43,7 @@ export const QueueView: React.FC<QueueViewProps> = ({ tasks, onLaunchTool, onOpe
             <button
               type="button"
               onClick={() => clearCompletedQueueTasks()}
-              className="min-h-[42px] px-3.5 rounded-lg border border-[#2A2E35] bg-[#181A1E] hover:border-[#DC3E3E]/60 text-xs font-medium text-[#8E939E] hover:text-[#DC3E3E] inline-flex items-center gap-1.5 transition-colors"
+              className="min-h-[44px] px-3.5 rounded-lg border border-[#2A2E35] bg-[#181A1E] hover:border-[#DC3E3E]/60 text-xs font-medium text-[#8E939E] hover:text-[#DC3E3E] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5" />
               Bersihkan Selesai
@@ -52,7 +52,7 @@ export const QueueView: React.FC<QueueViewProps> = ({ tasks, onLaunchTool, onOpe
           <button
             type="button"
             onClick={onOpenHistory}
-            className="min-h-[42px] px-3.5 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] inline-flex items-center gap-1.5 transition-colors"
+            className="min-h-[44px] px-3.5 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
             <History className="w-3.5 h-3.5 text-[#E85D2A]" />
             Lihat Riwayat
@@ -86,26 +86,25 @@ export const QueueView: React.FC<QueueViewProps> = ({ tasks, onLaunchTool, onOpe
           <div className="space-y-1 max-w-md mx-auto">
             <h2 className="font-display text-base font-semibold text-[#F2F0EB]">Tidak ada proses di antrean</h2>
             <p className="text-xs text-[#8E939E] leading-relaxed">
-              Saat Anda mengunduh video dari sosial media atau merender video di Video Studio, progresnya akan tampil di
-              halaman ini secara real-time.
+              Saat Anda mengunduh video atau merender proyek di Studio Video, progresnya akan tampil langsung di halaman ini.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
             <button
               type="button"
               onClick={() => onLaunchTool("video-downloader")}
-              className="min-h-[44px] px-4 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-xs font-semibold inline-flex items-center gap-1.5"
+              className="min-h-[44px] px-4 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <Download className="w-4 h-4" />
-              Buka Downloader
+              Buka Pengunduh
             </button>
             <button
               type="button"
               onClick={() => onLaunchTool("video-studio")}
-              className="min-h-[44px] px-4 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] inline-flex items-center gap-1.5"
+              className="min-h-[44px] px-4 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <Film className="w-4 h-4 text-[#E85D2A]" />
-              Buka Video Studio
+              Buka Studio Video
             </button>
           </div>
         </div>
@@ -145,14 +144,10 @@ export const QueueView: React.FC<QueueViewProps> = ({ tasks, onLaunchTool, onOpe
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                  <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
                     <span
-                      className={`text-xs font-mono-tabular font-semibold px-2.5 py-1 rounded-md border ${
-                        isDone
-                          ? "border-[#2E9E66]/40 bg-[#2E9E66]/10 text-[#2E9E66]"
-                          : isError
-                            ? "border-[#DC3E3E]/40 bg-[#DC3E3E]/10 text-[#DC3E3E]"
-                            : "border-[#E85D2A]/40 bg-[#E85D2A]/10 text-[#E85D2A]"
+                      className={`text-xs font-mono-tabular font-semibold whitespace-nowrap ${
+                        isDone ? "text-[#2E9E66]" : isError ? "text-[#DC3E3E]" : "text-[#E85D2A]"
                       }`}
                     >
                       {isDone ? "Selesai" : isError ? "Gagal" : `${task.progressPct}%`}
@@ -160,7 +155,7 @@ export const QueueView: React.FC<QueueViewProps> = ({ tasks, onLaunchTool, onOpe
                     <button
                       type="button"
                       onClick={() => onLaunchTool(task.toolId)}
-                      className="min-h-[38px] px-3 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-medium text-[#F2F0EB] inline-flex items-center gap-1"
+                      className="min-h-[44px] px-3.5 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-medium text-[#F2F0EB] inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
                       Buka
                       <ArrowRight className="w-3.5 h-3.5" />

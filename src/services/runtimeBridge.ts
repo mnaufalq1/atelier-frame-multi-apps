@@ -1019,3 +1019,74 @@ export function formatBytes(bytes: number): string {
   const val = bytes / Math.pow(1024, idx);
   return `${val >= 100 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
 }
+
+export interface AppPermissionsStatus {
+  storageGranted: boolean;
+  notificationsGranted: boolean;
+  allGranted: boolean;
+  missingCount: number;
+  isAndroid: boolean;
+}
+
+export async function checkAppPermissions(): Promise<AppPermissionsStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      storageGranted: true,
+      notificationsGranted: true,
+      allGranted: true,
+      missingCount: 0,
+      isAndroid: false,
+    };
+  }
+  try {
+    return await invokeTauri<AppPermissionsStatus>("check_app_permissions");
+  } catch {
+    return {
+      storageGranted: true,
+      notificationsGranted: true,
+      allGranted: true,
+      missingCount: 0,
+      isAndroid: false,
+    };
+  }
+}
+
+export async function requestAppPermissions(): Promise<AppPermissionsStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      storageGranted: true,
+      notificationsGranted: true,
+      allGranted: true,
+      missingCount: 0,
+      isAndroid: false,
+    };
+  }
+  return await invokeTauri<AppPermissionsStatus>("request_app_permissions");
+}
+
+export interface WhatsAppStickerPackResult {
+  launched: boolean;
+  packId: string;
+  packName: string;
+  stickerCount: number;
+}
+
+export async function addWhatsAppStickerPack(params: {
+  packName: string;
+  publisher?: string;
+  trayBase64Png: string;
+  stickers: Array<{ base64Webp: string; emojis: string[] }>;
+}): Promise<WhatsAppStickerPackResult> {
+  if (!isTauriRuntime()) {
+    throw new Error(
+      "Impor stiker 1-klik ke WhatsApp berjalan langsung di aplikasi Android (APK). Di browser/desktop, silakan simpan WebP atau ekspor ZIP."
+    );
+  }
+  return await invokeTauri<WhatsAppStickerPackResult>("add_whatsapp_sticker_pack", {
+    packName: params.packName,
+    publisher: params.publisher || "Atelier Frame",
+    trayBase64Png: params.trayBase64Png,
+    stickers: params.stickers,
+  });
+}
+

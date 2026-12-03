@@ -3,20 +3,20 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   Activity,
   ArrowLeft,
+  ArrowLeftRight,
   Clapperboard,
   Download,
+  Eraser,
+  FileArchive,
   FileText,
-  Film,
+  FileVideo,
   History,
   LayoutGrid,
-  RefreshCw,
-  Scissors,
+  Scaling,
   Settings,
   SlidersHorizontal,
-  Smile,
-  Sparkles,
+  Sticker,
   X,
-  Zap,
 } from "lucide-react";
 import { STUDIO_TOOLS } from "../data/samples";
 import { ToolCategory, ToolId } from "../types/studio";
@@ -26,25 +26,25 @@ export function getToolIcon(id: ToolId) {
     case "dashboard":
       return LayoutGrid;
     case "photo-hd":
-      return Sparkles;
+      return Scaling;
     case "bg-eraser":
-      return Scissors;
+      return Eraser;
     case "photo-studio":
       return SlidersHorizontal;
     case "photo-convert":
-      return RefreshCw;
+      return ArrowLeftRight;
     case "wa-sticker":
-      return Smile;
+      return Sticker;
     case "video-studio":
       return Clapperboard;
     case "video-convert":
-      return Film;
+      return FileVideo;
     case "video-downloader":
       return Download;
     case "pdf-maker":
       return FileText;
     case "file-optimizer":
-      return Zap;
+      return FileArchive;
     case "queue":
       return Activity;
     case "history":
@@ -103,25 +103,25 @@ export const StudioShell: React.FC<StudioShellProps> = ({
   const activeMeta = STUDIO_TOOLS.find((t) => t.id === activeTool);
   const currentTitle =
     activeTool === "dashboard"
-      ? "Home Dashboard"
+      ? "Atelier Frame"
       : activeTool === "queue"
-        ? "Queue"
+        ? "Antrean"
         : activeTool === "history"
           ? "Riwayat"
           : activeTool === "settings"
-            ? "Settings & Device"
+            ? "Pengaturan"
             : activeMeta?.name || "Studio";
 
   const categories: Array<{ id: ToolCategory; label: string }> = [
     { id: "video", label: "Video & Media" },
-    { id: "photo", label: "Photo Lab" },
-    { id: "docs", label: "Docs & Optimize" },
+    { id: "photo", label: "Lab Foto" },
+    { id: "docs", label: "Dokumen & Optimasi" },
   ];
 
   const navItems: Array<{ id: string; label: string; active: boolean; onClick: () => void }> = [
     {
       id: "dashboard",
-      label: "Dashboard",
+      label: "Beranda",
       active: activeTool === "dashboard",
       onClick: () => onSelectTool("dashboard"),
     },
@@ -133,19 +133,19 @@ export const StudioShell: React.FC<StudioShellProps> = ({
     },
     {
       id: "photo",
-      label: "Photo Lab",
+      label: "Lab Foto",
       active: activeMeta?.category === "photo",
       onClick: () => onSelectTool("photo-studio"),
     },
     {
       id: "docs",
-      label: "Docs & Optimize",
+      label: "Dokumen & Optimasi",
       active: activeMeta?.category === "docs",
       onClick: () => onSelectTool("pdf-maker"),
     },
     {
       id: "settings",
-      label: "Settings",
+      label: "Pengaturan",
       active: activeTool === "settings",
       onClick: () => onSelectTool("settings"),
     },
@@ -153,7 +153,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
 
   return (
     <div className="min-h-[100dvh] flex flex-col bg-[#111214] text-[#F2F0EB] overflow-x-clip">
-      {/* Desktop Top Bar (3-zone contract) */}
+      {/* Desktop Top Bar */}
       <header className="hidden lg:flex items-center justify-between gap-6 px-6 h-14 border-b border-[#2A2E35] bg-[#181A1E] shrink-0">
         <button
           type="button"
@@ -200,7 +200,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
             }`}
           >
             <Activity className="w-3.5 h-3.5 text-[#E85D2A]" />
-            Queue
+            Antrean
             <span className="font-mono-tabular text-[#8E939E]">({activeQueueCount})</span>
           </button>
 
@@ -220,7 +220,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
         </div>
       </header>
 
-      {/* Mobile Compact Top App Bar with Android safe-area clearance */}
+      {/* Mobile Compact Top App Bar (Clean: App name on Home, Back + Subtitle on pages) */}
       <header
         className="lg:hidden sticky top-0 z-30 border-b border-[#2A2E35] bg-[#181A1E]/95 backdrop-blur-md"
         style={{
@@ -229,45 +229,30 @@ export const StudioShell: React.FC<StudioShellProps> = ({
           paddingRight: "env(safe-area-inset-right, 0px)",
         }}
       >
-        <div className="flex items-center justify-between px-3 h-[52px]">
-          {activeTool !== "dashboard" ? (
+        {activeTool === "dashboard" ? (
+          <div className="flex items-center justify-center px-4 h-[52px]">
+            <span className="font-display text-base font-semibold tracking-tight text-[#F2F0EB] truncate">
+              Atelier Frame
+            </span>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between px-2 h-[52px]">
             <button
               type="button"
               onClick={() => (onBack ? onBack() : onSelectTool("dashboard"))}
               aria-label="Kembali"
-              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#F2F0EB] active:scale-95 transition-transform"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#F2F0EB] active:scale-95 transition-transform shrink-0"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
-          ) : (
-            <div className="min-w-[44px] min-h-[44px] flex items-center justify-center">
-              <LayoutGrid className="w-4 h-4 text-[#E85D2A]" />
-            </div>
-          )}
 
-          <span className="font-display text-base font-semibold text-[#F2F0EB] truncate px-2">
-            {activeTool === "dashboard" ? "Atelier Frame" : currentTitle}
-          </span>
+            <span className="font-display text-base font-semibold text-[#F2F0EB] truncate px-2 text-center">
+              {currentTitle}
+            </span>
 
-          <button
-            type="button"
-            onClick={() => onSelectTool(activeTool === "queue" ? "history" : "queue")}
-            aria-label={activeTool === "queue" ? "Buka Riwayat" : "Buka Queue"}
-            className="min-w-[44px] min-h-[44px] px-2 flex items-center justify-center gap-1 rounded-lg text-xs font-mono-tabular text-[#F2F0EB] active:scale-95 transition-transform"
-          >
-            {activeTool === "queue" ? (
-              <>
-                <History className="w-4 h-4 text-[#E85D2A]" />
-                <span>{historyCount}</span>
-              </>
-            ) : (
-              <>
-                <Activity className="w-4 h-4 text-[#E85D2A]" />
-                <span>{activeQueueCount}</span>
-              </>
-            )}
-          </button>
-        </div>
+            <div className="w-[44px] shrink-0" aria-hidden="true" />
+          </div>
+        )}
       </header>
 
       {/* Main Workspace Container */}
@@ -278,14 +263,14 @@ export const StudioShell: React.FC<StudioShellProps> = ({
             <button
               type="button"
               onClick={() => onSelectTool("dashboard")}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-all active:scale-[0.99] ${
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-all active:scale-[0.99] whitespace-nowrap ${
                 activeTool === "dashboard"
                   ? "bg-[#202328] text-[#F2F0EB] border border-[#2A2E35]"
                   : "text-[#8E939E] hover:text-[#F2F0EB] hover:bg-[#202328]/50"
               }`}
             >
-              <LayoutGrid className={`w-4 h-4 ${activeTool === "dashboard" ? "text-[#E85D2A]" : ""}`} />
-              <span>Home Dashboard</span>
+              <LayoutGrid className={`w-4 h-4 shrink-0 ${activeTool === "dashboard" ? "text-[#E85D2A]" : ""}`} />
+              <span>Beranda</span>
             </button>
           </div>
 
@@ -322,7 +307,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
             <button
               type="button"
               onClick={() => onSelectTool("queue")}
-              className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm transition-all active:scale-[0.99] ${
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm transition-all active:scale-[0.99] whitespace-nowrap ${
                 activeTool === "queue"
                   ? "bg-[#202328] text-[#F2F0EB] font-medium border border-[#2A2E35]"
                   : "text-[#8E939E] hover:text-[#F2F0EB] hover:bg-[#202328]/60"
@@ -330,7 +315,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
             >
               <span className="flex items-center gap-2.5">
                 <Activity className={`w-4 h-4 ${activeTool === "queue" ? "text-[#E85D2A]" : ""}`} />
-                <span>Queue</span>
+                <span>Antrean</span>
               </span>
               <span className="font-mono-tabular text-xs">{activeQueueCount}</span>
             </button>
@@ -338,7 +323,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
             <button
               type="button"
               onClick={() => onSelectTool("history")}
-              className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm transition-all active:scale-[0.99] ${
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm transition-all active:scale-[0.99] whitespace-nowrap ${
                 activeTool === "history"
                   ? "bg-[#202328] text-[#F2F0EB] font-medium border border-[#2A2E35]"
                   : "text-[#8E939E] hover:text-[#F2F0EB] hover:bg-[#202328]/60"
@@ -354,26 +339,26 @@ export const StudioShell: React.FC<StudioShellProps> = ({
             <button
               type="button"
               onClick={() => onSelectTool("settings")}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-all active:scale-[0.99] ${
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-all active:scale-[0.99] whitespace-nowrap ${
                 activeTool === "settings"
                   ? "bg-[#202328] text-[#F2F0EB] font-medium border border-[#2A2E35]"
                   : "text-[#8E939E] hover:text-[#F2F0EB] hover:bg-[#202328]/60"
               }`}
             >
               <Settings className={`w-4 h-4 ${activeTool === "settings" ? "text-[#E85D2A]" : ""}`} />
-              <span>Settings &amp; Device</span>
+              <span>Pengaturan &amp; Perangkat</span>
             </button>
             <div className="px-3 pt-1 text-[11px] text-[#8E939E] truncate">{runtimeLabel}</div>
           </div>
         </aside>
 
-        {/* Main Studio Viewport */}
-        <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto overflow-x-hidden">
+        {/* Main Studio Viewport (Consistent Subtle Dot Grid Canvas) */}
+        <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto overflow-x-hidden studio-dot-grid">
           {children}
         </main>
       </div>
 
-      {/* Mobile Bottom Tab Bar (5 separate tabs: Home, Studios, Queue, Riwayat, Settings) */}
+      {/* Mobile Bottom Tab Bar (5 tabs: Beranda, Studio, Antrean, Riwayat, Pengaturan) */}
       <nav
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#181A1E]/95 backdrop-blur-md border-t border-[#2A2E35]"
         style={{
@@ -389,23 +374,23 @@ export const StudioShell: React.FC<StudioShellProps> = ({
               setMobileToolsOpen(false);
               onSelectTool("dashboard");
             }}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors active:scale-95 ${
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors active:scale-95 whitespace-nowrap ${
               activeTool === "dashboard" && !mobileToolsOpen ? "text-[#E85D2A]" : "text-[#8E939E]"
             }`}
           >
             <LayoutGrid className="w-[18px] h-[18px]" />
-            <span>Home</span>
+            <span>Beranda</span>
           </button>
 
           <button
             type="button"
             onClick={() => setMobileToolsOpen(true)}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors active:scale-95 ${
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors active:scale-95 whitespace-nowrap ${
               mobileToolsOpen || Boolean(activeMeta) ? "text-[#E85D2A]" : "text-[#8E939E]"
             }`}
           >
             <SlidersHorizontal className="w-[18px] h-[18px]" />
-            <span>Studios</span>
+            <span>Studio</span>
           </button>
 
           <button
@@ -414,12 +399,12 @@ export const StudioShell: React.FC<StudioShellProps> = ({
               setMobileToolsOpen(false);
               onSelectTool("queue");
             }}
-            className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors active:scale-95 ${
+            className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors active:scale-95 whitespace-nowrap ${
               activeTool === "queue" && !mobileToolsOpen ? "text-[#E85D2A]" : "text-[#8E939E]"
             }`}
           >
             <Activity className="w-[18px] h-[18px]" />
-            <span>{activeQueueCount > 0 ? `Queue (${activeQueueCount})` : "Queue"}</span>
+            <span>{activeQueueCount > 0 ? `Antrean (${activeQueueCount})` : "Antrean"}</span>
           </button>
 
           <button
@@ -428,7 +413,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
               setMobileToolsOpen(false);
               onSelectTool("history");
             }}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors active:scale-95 ${
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors active:scale-95 whitespace-nowrap ${
               activeTool === "history" && !mobileToolsOpen ? "text-[#E85D2A]" : "text-[#8E939E]"
             }`}
           >
@@ -442,12 +427,12 @@ export const StudioShell: React.FC<StudioShellProps> = ({
               setMobileToolsOpen(false);
               onSelectTool("settings");
             }}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors active:scale-95 ${
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors active:scale-95 whitespace-nowrap ${
               activeTool === "settings" && !mobileToolsOpen ? "text-[#E85D2A]" : "text-[#8E939E]"
             }`}
           >
             <Settings className="w-[18px] h-[18px]" />
-            <span>Settings</span>
+            <span>Pengaturan</span>
           </button>
         </div>
       </nav>
@@ -458,7 +443,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
           <motion.div
             role="dialog"
             aria-modal="true"
-            aria-label="All Studio Tools"
+            aria-label="Semua Alat Studio"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -477,11 +462,11 @@ export const StudioShell: React.FC<StudioShellProps> = ({
             >
               <div className="w-10 h-1 rounded-full bg-[#3A404A] mx-auto" />
               <div className="flex items-center justify-between">
-                <h3 className="font-display text-base font-semibold text-[#F2F0EB]">All Studio Tools</h3>
+                <h3 className="font-display text-base font-semibold text-[#F2F0EB]">Semua Alat Studio</h3>
                 <button
                   type="button"
                   onClick={() => setMobileToolsOpen(false)}
-                  aria-label="Close studios drawer"
+                  aria-label="Tutup daftar alat"
                   className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#8E939E] hover:text-[#F2F0EB] active:scale-95 transition-all"
                 >
                   <X className="w-5 h-5" />

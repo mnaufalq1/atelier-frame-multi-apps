@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { AlertTriangle, CheckCircle2, Loader2, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, Loader2, X } from "lucide-react";
 import { StudioShell } from "./components/StudioShell";
 import { HomeDashboard } from "./components/HomeDashboard";
 import { QueueView } from "./components/QueueView";
@@ -48,7 +48,7 @@ export default function App() {
   const [queueTasks, setQueueTasks] = useState<QueueTaskItem[]>([]);
   const [saveToast, setSaveToast] = useState<SaveToastState | null>(null);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
-  const [runtimeLabel, setRuntimeLabel] = useState("Desktop & Mobile Studio");
+  const [runtimeLabel, setRuntimeLabel] = useState("Studio Desktop & Mobile");
   const [runtimeReady, setRuntimeReady] = useState(false);
   const [splashVisible, setSplashVisible] = useState<boolean>(() => shouldShowInitialSplash());
   const [exitToastVisible, setExitToastVisible] = useState(false);
@@ -469,7 +469,7 @@ export default function App() {
               type="button"
               onClick={() => setSaveToast(null)}
               aria-label="Tutup notifikasi"
-              className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-md text-[#8E939E] hover:text-[#F2F0EB] shrink-0"
+              className="min-w-[44px] min-h-[44px] -my-1 -mr-1.5 flex items-center justify-center rounded-md text-[#8E939E] hover:text-[#F2F0EB] shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -487,9 +487,9 @@ export default function App() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.96 }}
             transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="pointer-events-none fixed left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-2rem)] rounded-xl border border-[#E85D2A]/50 bg-[#202328]/95 backdrop-blur-md px-4 py-2.5 shadow-2xl flex items-center gap-2.5 bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-6"
+            className="pointer-events-none fixed left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-2rem)] rounded-xl border border-[#E85D2A]/50 bg-[#202328]/95 backdrop-blur-md px-4 py-2.5 shadow-2xl flex items-center gap-2 bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-6"
           >
-            <span className="h-2 w-2 rounded-full bg-[#E85D2A] shrink-0" />
+            <ArrowLeft className="w-3.5 h-3.5 text-[#E85D2A] shrink-0" />
             <span className="text-xs font-medium text-[#F2F0EB]">
               Tekan kembali sekali lagi untuk keluar
             </span>

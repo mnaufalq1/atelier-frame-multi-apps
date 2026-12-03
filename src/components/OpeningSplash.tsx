@@ -156,10 +156,10 @@ export function OpeningSplash({
 
   const statusLabel =
     displayProgress >= 99
-      ? "Workspace ready"
+      ? "Ruang kerja siap"
       : runtimeReady
-        ? "Preparing studio tools"
-        : "Setting up your workspace";
+        ? "Menyiapkan alat studio"
+        : "Menyiapkan ruang kerja";
 
   const scaleValue = Math.max(0.08, Math.min(1, currentProgressRef.current / 100));
   const isActive = visible && !dismissing;
@@ -170,7 +170,7 @@ export function OpeningSplash({
         <motion.div
           role="dialog"
           aria-modal="true"
-          aria-label="Opening Atelier Frame Studio"
+          aria-label="Membuka Studio Atelier Frame"
           initial={{ opacity: 1 }}
           exit={{
             opacity: 0,
@@ -193,7 +193,7 @@ export function OpeningSplash({
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                "radial-gradient(circle at 50% 45%, rgba(232, 93, 42, 0.11) 0%, rgba(17, 18, 20, 0) 56%)",
+                "radial-gradient(circle at 50% 45%, rgba(232, 93, 42, 0.1) 0%, rgba(17, 18, 20, 0) 56%)",
             }}
           />
 
@@ -229,44 +229,51 @@ export function OpeningSplash({
               className="pointer-events-none absolute right-0 bottom-0 h-5 w-5 border-r-[1.5px] border-b-[1.5px] border-[#3A404A]"
             />
 
-            {/* Precision Studio Emblem */}
+            {/* APK-Matched Studio Emblem */}
             <motion.div
               initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.86 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.52, ease: EASE_TACTILE }}
-              className="relative mb-6 flex h-16 w-16 items-center justify-center rounded-2xl border border-[#2A2E35] bg-[#181A1E] shadow-[0_16px_40px_rgba(0,0,0,0.55)]"
+              className="relative mb-6 flex h-18 w-18 items-center justify-center rounded-2xl border border-[#2A2E35] bg-[#14161A] shadow-[0_16px_40px_rgba(0,0,0,0.55)]"
             >
-              <svg width="34" height="34" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <svg width="52" height="52" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="atelier-splash-grad" x1="12" y1="12" x2="52" y2="52" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#45C4B0" />
+                    <stop offset="50%" stopColor="#85C17E" />
+                    <stop offset="100%" stopColor="#D8B44A" />
+                  </linearGradient>
+                </defs>
                 <motion.rect
-                  x="7"
-                  y="7"
-                  width="34"
-                  height="34"
-                  rx="8"
-                  stroke="#2A2E35"
-                  strokeWidth="1.5"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ duration: 0.4 }}
-                />
-                <motion.path
-                  d="M16 20V16H20M28 16H32V20M32 28V32H28M20 32H16V28"
-                  stroke="#F2F0EB"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  initial={prefersReducedMotion ? { pathLength: 1 } : { pathLength: 0, opacity: 0.3 }}
-                  animate={{ pathLength: 1, opacity: 1 }}
-                  transition={{ duration: 0.64, ease: EASE_TACTILE, delay: 0.08 }}
+                  x="12"
+                  y="12"
+                  width="40"
+                  height="40"
+                  rx="9.5"
+                  stroke="url(#atelier-splash-grad)"
+                  strokeWidth="4"
+                  initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0.3, scale: 0.94 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ duration: 0.5, ease: EASE_TACTILE }}
                 />
                 <motion.circle
-                  cx="24"
-                  cy="24"
-                  r="3.2"
-                  fill="#E85D2A"
+                  cx="32"
+                  cy="32"
+                  r="9.2"
+                  stroke="url(#atelier-splash-grad)"
+                  strokeWidth="3.6"
+                  initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.75 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ duration: 0.5, ease: EASE_TACTILE, delay: 0.08 }}
+                />
+                <motion.circle
+                  cx="32"
+                  cy="32"
+                  r="3.6"
+                  fill="#FFFFFF"
                   initial={prefersReducedMotion ? { scale: 1 } : { scale: 0, opacity: 0 }}
                   animate={{ scale: 1, opacity: 1 }}
-                  transition={{ duration: 0.4, ease: EASE_TACTILE, delay: 0.2 }}
+                  transition={{ duration: 0.4, ease: EASE_TACTILE, delay: 0.16 }}
                 />
               </svg>
             </motion.div>
@@ -287,7 +294,7 @@ export function OpeningSplash({
               transition={{ duration: 0.45, ease: EASE_TACTILE, delay: 0.15 }}
               className="mt-1.5 text-center text-xs font-medium tracking-wide text-[#8E939E]"
             >
-              Photo, Video &amp; Media Studio
+              Studio Foto, Video &amp; Media
             </motion.p>
 
             {/* Continuous GPU-accelerated progress bar */}
@@ -327,9 +334,9 @@ export function OpeningSplash({
           <button
             type="button"
             onClick={handleManualSkip}
-            className="relative z-20 mt-2 inline-flex min-h-[48px] min-w-[140px] cursor-pointer touch-manipulation items-center justify-center rounded-xl border border-[#2A2E35] bg-[#181A1E] px-5 text-xs font-semibold text-[#F2F0EB] transition-all hover:border-[#E85D2A] hover:bg-[#202328] active:scale-[0.97]"
+            className="relative z-20 mt-2 inline-flex min-h-[48px] min-w-[148px] cursor-pointer touch-manipulation items-center justify-center rounded-xl border border-[#2A2E35] bg-[#181A1E] px-5 text-xs font-semibold text-[#F2F0EB] transition-all hover:border-[#E85D2A] hover:bg-[#202328] active:scale-[0.97] whitespace-nowrap"
           >
-            Enter Studio
+            Masuk Studio
           </button>
         </motion.div>
       )}

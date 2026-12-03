@@ -476,9 +476,25 @@ async function startServer() {
     }
 
     try {
+      const targetHost = check.parsed.hostname.toLowerCase();
       const upstreamHeaders: Record<string, string> = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
       };
+      if (
+        targetHost.includes("tiktok") ||
+        targetHost.includes("muscdn") ||
+        targetHost.includes("byteoversea") ||
+        targetHost.includes("ibytedtos")
+      ) {
+        upstreamHeaders["Referer"] = "https://www.tiktok.com/";
+        upstreamHeaders["Origin"] = "https://www.tiktok.com";
+      } else if (targetHost.includes("instagram") || targetHost.includes("cdninstagram")) {
+        upstreamHeaders["Referer"] = "https://www.instagram.com/";
+      } else if (targetHost.includes("fbcdn") || targetHost.includes("facebook")) {
+        upstreamHeaders["Referer"] = "https://www.facebook.com/";
+      } else if (targetHost.includes("pinimg") || targetHost.includes("pinterest")) {
+        upstreamHeaders["Referer"] = "https://www.pinterest.com/";
+      }
       if (req.headers.range) {
         upstreamHeaders["Range"] = String(req.headers.range);
       }

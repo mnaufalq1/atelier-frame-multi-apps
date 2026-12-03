@@ -72,16 +72,16 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           <button
             type="button"
             onClick={onOpenQueue}
-            className="min-h-[42px] px-3.5 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] inline-flex items-center gap-1.5 transition-colors"
+            className="min-h-[44px] px-3.5 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
             <Activity className="w-3.5 h-3.5 text-[#E85D2A]" />
-            Buka Queue
+            Buka Antrean
           </button>
           {jobs.length > 0 && (
             <button
               type="button"
               onClick={onClear}
-              className="min-h-[42px] px-3.5 rounded-lg border border-[#2A2E35] bg-[#181A1E] hover:border-[#DC3E3E]/60 text-xs font-medium text-[#8E939E] hover:text-[#DC3E3E] inline-flex items-center gap-1.5 transition-colors"
+              className="min-h-[44px] px-3.5 rounded-lg border border-[#2A2E35] bg-[#181A1E] hover:border-[#DC3E3E]/60 text-xs font-medium text-[#8E939E] hover:text-[#DC3E3E] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5" />
               Hapus Riwayat
@@ -111,7 +111,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             { id: "all", label: "Semua" },
             { id: "video", label: "Video & Unduhan" },
             { id: "photo", label: "Foto & Stiker" },
-            { id: "docs", label: "PDF & Optimizer" },
+            { id: "docs", label: "PDF & Pengoptimal" },
           ] as const
         ).map((tab) => {
           const active = filter === tab.id;
@@ -120,7 +120,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setFilter(tab.id)}
-              className={`min-h-[42px] px-3.5 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                 active
                   ? "border-[#E85D2A] bg-[#E85D2A] text-[#111214]"
                   : "border-[#2A2E35] bg-[#181A1E] text-[#8E939E] hover:text-[#F2F0EB]"
@@ -149,10 +149,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           <button
             type="button"
             onClick={() => onLaunchTool("video-downloader")}
-            className="min-h-[44px] px-4 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-xs font-semibold inline-flex items-center gap-1.5"
+            className="min-h-[44px] px-4 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
-            Mulai di Downloader
+            Mulai di Pengunduh
           </button>
         </div>
       ) : (
@@ -192,7 +192,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onLaunchTool(job.toolId)}
-                    className="min-h-[40px] px-3 rounded-lg border border-[#2A2E35] text-xs font-medium text-[#8E939E] hover:text-[#F2F0EB] inline-flex items-center gap-1.5"
+                    className="min-h-[44px] px-3 rounded-lg border border-[#2A2E35] text-xs font-medium text-[#8E939E] hover:text-[#F2F0EB] inline-flex items-center gap-1.5 whitespace-nowrap"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     Buka Studio
@@ -201,13 +201,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     <button
                       type="button"
                       onClick={() => void triggerFileDownload(job.dataUrl, job.fileName)}
-                      className="min-h-[40px] px-3.5 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] active:scale-[0.98] text-xs font-semibold text-[#111214] inline-flex items-center gap-1.5 transition-all"
+                      className="min-h-[44px] px-3.5 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] active:scale-[0.98] text-xs font-semibold text-[#111214] inline-flex items-center gap-1.5 whitespace-nowrap transition-all"
                     >
                       <Download className="w-3.5 h-3.5" />
                       Simpan ke HP
                     </button>
                   ) : (
-                    <span className="min-h-[40px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#2E9E66] inline-flex items-center gap-1.5">
+                    <span className="min-h-[44px] px-2 text-xs text-[#2E9E66] inline-flex items-center gap-1.5 whitespace-nowrap">
                       <FolderCheck className="w-3.5 h-3.5" />
                       Tersimpan di Perangkat
                     </span>

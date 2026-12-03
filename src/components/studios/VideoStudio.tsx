@@ -49,8 +49,8 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
     return (
       <MediaDropPrompt
         mode="video"
-        title="Video Studio — Cut & Reframe"
-        description="Trim clips, change playback speed, frame for 16:9 / 9:16 / 1:1 social aspect ratios, apply color filters, and preview in real time before rendering."
+        title="Studio Video — Potong & Ubah Rasio"
+        description="Potong klip video, atur kecepatan putar, ubah rasio bingkai 16:9 / 9:16 / 1:1, pasang filter warna, dan simpan langsung ke MP4, WebM, atau GIF."
         onMediaLoaded={onMediaChange}
       />
     );
@@ -188,9 +188,9 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
       {/* Video Live Preview Stage */}
       <div className="flex-1 flex flex-col min-w-0 studio-dot-grid">
         <div className="flex items-center justify-between px-4 py-2.5 border-b border-[#2A2E35] bg-[#181A1E] text-xs">
-          <span className="font-medium text-[#F2F0EB]">Live Video Preview</span>
+          <span className="font-medium text-[#F2F0EB]">Pratinjau Video Langsung</span>
           <span className="font-mono-tabular text-[#8E939E]">
-            Trim: {startTime.toFixed(1)}s – {endTime.toFixed(1)}s · {speed}x · {aspect}
+            Potong: {startTime.toFixed(1)}s – {endTime.toFixed(1)}s · {speed}x · {aspect === "original" ? "Asli" : aspect}
           </span>
         </div>
 
@@ -264,20 +264,20 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
 
       {/* Inspector Rail */}
       <aside className="w-full lg:w-[330px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#2A2E35] bg-[#181A1E] p-4 space-y-4 overflow-y-auto">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="font-display text-base font-semibold text-[#F2F0EB]">Video Studio</h2>
-            <p className="text-xs text-[#8E939E] truncate max-w-[180px]">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="font-display text-base font-semibold text-[#F2F0EB]">Studio Video</h2>
+            <p className="text-xs text-[#8E939E] truncate">
               {media.name} · {formatBytes(media.sizeBytes)}
             </p>
           </div>
           <button
             type="button"
             onClick={() => onMediaChange(null)}
-            className="min-h-[36px] px-2.5 rounded-md border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1"
+            className="min-h-[40px] px-3 rounded-md border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            <RefreshCw className="w-3 h-3" />
-            New
+            <RefreshCw className="w-3.5 h-3.5" />
+            Ganti
           </button>
         </div>
 
@@ -285,11 +285,11 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
         <div className="space-y-2 border-t border-[#2A2E35] pt-3">
           <div className="flex items-center gap-1.5 text-xs font-medium text-[#F2F0EB]">
             <Scissors className="w-3.5 h-3.5 text-[#E85D2A]" />
-            Trim Range
+            Rentang Potong
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="text-[11px] text-[#8E939E]">Start (sec)</label>
+              <label className="text-[11px] text-[#8E939E]">Mulai (detik)</label>
               <input
                 type="number"
                 min={0}
@@ -297,11 +297,11 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
                 step={0.1}
                 value={startTime}
                 onChange={(e) => setStartTime(Math.max(0, Number(e.target.value)))}
-                className="w-full min-h-[38px] px-2.5 mt-1 rounded bg-[#111214] border border-[#2A2E35] font-mono-tabular text-xs text-[#F2F0EB]"
+                className="w-full min-h-[40px] px-2.5 mt-1 rounded bg-[#111214] border border-[#2A2E35] font-mono-tabular text-xs text-[#F2F0EB]"
               />
             </div>
             <div>
-              <label className="text-[11px] text-[#8E939E]">End (sec)</label>
+              <label className="text-[11px] text-[#8E939E]">Selesai (detik)</label>
               <input
                 type="number"
                 min={startTime + 0.2}
@@ -309,7 +309,7 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
                 step={0.1}
                 value={endTime}
                 onChange={(e) => setEndTime(Math.min(duration, Number(e.target.value)))}
-                className="w-full min-h-[38px] px-2.5 mt-1 rounded bg-[#111214] border border-[#2A2E35] font-mono-tabular text-xs text-[#F2F0EB]"
+                className="w-full min-h-[40px] px-2.5 mt-1 rounded bg-[#111214] border border-[#2A2E35] font-mono-tabular text-xs text-[#F2F0EB]"
               />
             </div>
           </div>
@@ -317,7 +317,7 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
 
         {/* Speed */}
         <div className="space-y-1.5">
-          <div className="text-xs font-medium text-[#F2F0EB]">Playback Speed</div>
+          <div className="text-xs font-medium text-[#F2F0EB]">Kecepatan Putar</div>
           <div className="grid grid-cols-4 gap-1.5">
             {[0.5, 1, 1.5, 2].map((sp) => (
               <button
@@ -327,7 +327,7 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
                   setSpeed(sp);
                   if (videoRef.current) videoRef.current.playbackRate = sp;
                 }}
-                className={`min-h-[36px] rounded border font-mono-tabular text-xs ${
+                className={`min-h-[38px] rounded border font-mono-tabular text-xs ${
                   speed === sp
                     ? "border-[#E85D2A] bg-[#E85D2A]/20 text-[#F2F0EB]"
                     : "border-[#2A2E35] bg-[#111214] text-[#8E939E]"
@@ -341,20 +341,20 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
 
         {/* Aspect Framing */}
         <div className="space-y-1.5">
-          <div className="text-xs font-medium text-[#F2F0EB]">Aspect Framing</div>
+          <div className="text-xs font-medium text-[#F2F0EB]">Rasio Bingkai</div>
           <div className="grid grid-cols-5 gap-1">
             {(["original", "16:9", "9:16", "1:1", "4:5"] as const).map((a) => (
               <button
                 key={a}
                 type="button"
                 onClick={() => setAspect(a)}
-                className={`min-h-[34px] rounded border text-[11px] font-mono-tabular ${
+                className={`min-h-[38px] rounded border text-[11px] font-mono-tabular ${
                   aspect === a
                     ? "border-[#E85D2A] bg-[#E85D2A]/20 text-[#F2F0EB]"
                     : "border-[#2A2E35] bg-[#111214] text-[#8E939E]"
                 }`}
               >
-                {a === "original" ? "Orig" : a}
+                {a === "original" ? "Asli" : a}
               </button>
             ))}
           </div>
@@ -362,16 +362,16 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
 
         {/* Color Filter */}
         <div className="space-y-1.5">
-          <div className="text-xs font-medium text-[#F2F0EB]">Color Grade</div>
+          <div className="text-xs font-medium text-[#F2F0EB]">Filter Warna</div>
           <select
             value={filter}
             onChange={(e) => setFilter(e.target.value as VideoEditParams["filter"])}
             className="w-full min-h-[40px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB]"
           >
-            <option value="none">Original</option>
-            <option value="warm">Warm Film</option>
-            <option value="bw">Monochrome</option>
-            <option value="high-contrast">High Contrast</option>
+            <option value="none">Asli</option>
+            <option value="warm">Film Hangat</option>
+            <option value="bw">Monokrom</option>
+            <option value="high-contrast">Kontras Tinggi</option>
             <option value="vintage">Vintage Matte</option>
           </select>
         </div>
@@ -381,11 +381,11 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
             type="text"
             value={overlayText}
             onChange={(e) => setOverlayText(e.target.value)}
-            placeholder="Optional bottom caption overlay..."
-            className="w-full min-h-[38px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB]"
+            placeholder="Teks keterangan bawah (opsional)..."
+            className="w-full min-h-[40px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB]"
           />
           <label className="flex items-center justify-between text-xs text-[#F2F0EB]">
-            <span>Mute Audio Track</span>
+            <span>Bisukan Suara Video</span>
             <input
               type="checkbox"
               checked={muteAudio}

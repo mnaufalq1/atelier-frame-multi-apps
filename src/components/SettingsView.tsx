@@ -1,10 +1,13 @@
-import React, { useState } from "react";
-import { KeyRound, CheckCircle2, AlertCircle, Loader2, Eye, EyeOff, Cpu, Save, Monitor, RefreshCw, Server } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { KeyRound, CheckCircle2, AlertCircle, Loader2, Eye, EyeOff, Cpu, Save, Monitor, RefreshCw, Server, ShieldCheck } from "lucide-react";
 import { useDeviceTelemetry } from "../services/deviceTelemetry";
 import {
+  AppPermissionsStatus,
+  checkAppPermissions,
   DEFAULT_SETTINGS,
   isTauriRuntime,
   loadSettings,
+  requestAppPermissions,
   saveSettings,
   testAiConnection,
   testCompanionServer,
@@ -23,11 +26,31 @@ export const SettingsView: React.FC = () => {
   const [serverTestResult, setServerTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [updatingDownloader, setUpdatingDownloader] = useState(false);
   const [updateNotice, setUpdateNotice] = useState<string | null>(null);
+  const [permStatus, setPermStatus] = useState<AppPermissionsStatus | null>(null);
+  const [requestingPerm, setRequestingPerm] = useState(false);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    void checkAppPermissions().then(setPermStatus);
+  }, []);
+
+  const handleRequestPermissions = async () => {
+    setRequestingPerm(true);
+    try {
+      const next = await requestAppPermissions();
+      setPermStatus(next);
+      window.setTimeout(() => {
+        void checkAppPermissions().then(setPermStatus);
+      }, 900);
+    } finally {
+      setRequestingPerm(false);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     await saveSettings(settings);
-    setSavedNotice("Settings saved locally.");
+    setSavedNotice("Pengaturan disimpan di perangkat.");
     setTimeout(() => setSavedNotice(null), 2500);
   };
 
@@ -41,7 +64,7 @@ export const SettingsView: React.FC = () => {
     } catch (err) {
       setTestResult({
         ok: false,
-        message: err instanceof Error ? err.message : "Connection test failed.",
+        message: err instanceof Error ? err.message : "Pengujian koneksi gagal.",
       });
     } finally {
       setTesting(false);
@@ -55,11 +78,11 @@ export const SettingsView: React.FC = () => {
       const res = await updateNativeMediaExtractor();
       setUpdateNotice(
         res.updated
-          ? `Downloader updated${res.version ? ` (${res.version})` : ""}.`
-          : `Downloader is already up to date${res.version ? ` (${res.version})` : ""}.`
+          ? `Pengunduh diperbarui${res.version ? ` (${res.version})` : ""}.`
+          : `Pengunduh sudah versi terbaru${res.version ? ` (${res.version})` : ""}.`
       );
     } catch (err) {
-      setUpdateNotice(err instanceof Error ? err.message : "Could not update downloader right now.");
+      setUpdateNotice(err instanceof Error ? err.message : "Gagal memperbarui pengunduh saat ini.");
     } finally {
       setUpdatingDownloader(false);
     }
@@ -75,7 +98,7 @@ export const SettingsView: React.FC = () => {
     } catch (err) {
       setServerTestResult({
         ok: false,
-        message: err instanceof Error ? err.message : "Companion server check failed.",
+        message: err instanceof Error ? err.message : "Pemeriksaan server pendamping gagal.",
       });
     } finally {
       setTestingServer(false);
@@ -83,102 +106,101 @@ export const SettingsView: React.FC = () => {
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-3xl w-full mx-auto space-y-6">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-3xl w-full mx-auto space-y-6 pb-8">
       <div className="border-b border-[#2A2E35] pb-4">
-        <h1 className="font-display text-2xl font-bold text-[#F2F0EB]">Settings, Device & AI Key</h1>
+        <h1 className="font-display text-2xl font-bold text-[#F2F0EB]">Pengaturan &amp; Info Perangkat</h1>
         <p className="text-sm text-[#8E939E] mt-1">
-          Configure your Gemini API key manually, review export defaults, and inspect full hardware details of the device
-          running Atelier Frame.
+          Atur kunci API Gemini opsional, preferensi ekspor bawaan, izin perangkat, dan detail spesifikasi perangkat keras.
         </p>
       </div>
 
       {/* Full Host Device & Hardware Inspector */}
       <section className="rounded-xl border border-[#2A2E35] bg-[#181A1E] p-5 space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-[#F2F0EB]">
             <Monitor className="w-4 h-4 text-[#E85D2A]" />
-            Device &amp; Hardware Details
+            Detail Perangkat &amp; Perangkat Keras
           </div>
           <span className="font-mono-tabular text-xs text-[#8E939E]">
-            {telemetry?.connectionLabel || "Checking..."}
+            {telemetry?.connectionLabel || "Memeriksa..."}
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-          <div className="p-3 rounded-lg bg-[#111214] border border-[#2A2E35]">
-            <div className="text-[#8E939E]">Operating System</div>
+        <div className="rounded-lg border border-[#2A2E35] overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-px bg-[#2A2E35] text-xs">
+          <div className="p-3 bg-[#14161A]">
+            <div className="text-[#8E939E]">Sistem Operasi</div>
             <div className="text-[#F2F0EB] font-medium mt-1">
-              {telemetry ? `${telemetry.osName} (${telemetry.arch})` : "Detecting..."}
+              {telemetry ? `${telemetry.osName} (${telemetry.arch})` : "Mendeteksi..."}
             </div>
           </div>
 
-          <div className="p-3 rounded-lg bg-[#111214] border border-[#2A2E35]">
-            <div className="text-[#8E939E]">Device Form Factor</div>
+          <div className="p-3 bg-[#14161A]">
+            <div className="text-[#8E939E]">Jenis Perangkat</div>
             <div className="text-[#F2F0EB] font-medium mt-1">
               {telemetry
-                ? `${telemetry.deviceType} · ${telemetry.touchPoints > 0 ? `${telemetry.touchPoints} Touch Pts` : "Pointer"}`
-                : "Detecting..."}
+                ? `${telemetry.deviceType} · ${telemetry.touchPoints > 0 ? `${telemetry.touchPoints} Titik Sentuh` : "Pointer"}`
+                : "Mendeteksi..."}
             </div>
           </div>
 
-          <div className="p-3 rounded-lg bg-[#111214] border border-[#2A2E35]">
-            <div className="text-[#8E939E]">CPU Logical Cores</div>
+          <div className="p-3 bg-[#14161A]">
+            <div className="text-[#8E939E]">Inti CPU</div>
             <div className="font-mono-tabular text-[#F2F0EB] font-medium mt-1">
-              {telemetry ? `${telemetry.cpuCores} Threads` : "—"}
+              {telemetry ? `${telemetry.cpuCores} Thread` : "—"}
             </div>
           </div>
 
-          <div className="p-3 rounded-lg bg-[#111214] border border-[#2A2E35]">
-            <div className="text-[#8E939E]">Device Memory (RAM)</div>
+          <div className="p-3 bg-[#14161A]">
+            <div className="text-[#8E939E]">Memori Perangkat (RAM)</div>
             <div className="font-mono-tabular text-[#F2F0EB] font-medium mt-1">{telemetry?.ramLabel || "—"}</div>
           </div>
 
-          <div className="p-3 rounded-lg bg-[#111214] border border-[#2A2E35] sm:col-span-2">
-            <div className="text-[#8E939E]">GPU / Graphics Renderer</div>
+          <div className="p-3 bg-[#14161A] sm:col-span-2">
+            <div className="text-[#8E939E]">GPU / Perender Grafis</div>
             <div className="text-[#F2F0EB] font-medium mt-1 truncate" title={telemetry?.gpuRenderer}>
-              {telemetry?.gpuRenderer || "Detecting..."}
+              {telemetry?.gpuRenderer || "Mendeteksi..."}
             </div>
           </div>
 
-          <div className="p-3 rounded-lg bg-[#111214] border border-[#2A2E35]">
-            <div className="text-[#8E939E]">Screen Resolution</div>
+          <div className="p-3 bg-[#14161A]">
+            <div className="text-[#8E939E]">Resolusi Layar</div>
             <div className="font-mono-tabular text-[#F2F0EB] font-medium mt-1">
               {telemetry ? `${telemetry.screenResolution} (${telemetry.pixelRatio}x DPR)` : "—"}
             </div>
           </div>
 
-          <div className="p-3 rounded-lg bg-[#111214] border border-[#2A2E35]">
-            <div className="text-[#8E939E]">Active Viewport</div>
+          <div className="p-3 bg-[#14161A]">
+            <div className="text-[#8E939E]">Viewport Aktif</div>
             <div className="font-mono-tabular text-[#F2F0EB] font-medium mt-1">
               {telemetry?.viewportSize || "—"}
             </div>
           </div>
 
-          <div className="p-3 rounded-lg bg-[#111214] border border-[#2A2E35]">
-            <div className="text-[#8E939E]">System Locale</div>
+          <div className="p-3 bg-[#14161A]">
+            <div className="text-[#8E939E]">Bahasa Sistem</div>
             <div className="font-mono-tabular text-[#F2F0EB] font-medium mt-1">{telemetry?.language || "—"}</div>
           </div>
         </div>
 
         {/* Friendly App & Media Capabilities Row */}
-        <div className="pt-2 border-t border-[#2A2E35] grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <div className="p-3 rounded-lg bg-[#111214] border border-[#2A2E35]">
+        <div className="rounded-lg border border-[#2A2E35] overflow-hidden grid grid-cols-1 sm:grid-cols-3 gap-px bg-[#2A2E35] text-xs">
+          <div className="p-3 bg-[#14161A]">
             <div className="text-[#8E939E] flex items-center gap-1.5">
               <Cpu className="w-3.5 h-3.5 text-[#E85D2A]" />
-              App Mode
+              Mode Aplikasi
             </div>
-            <div className="text-[#F2F0EB] font-medium mt-1">{telemetry?.runtimeLabel || "Detecting..."}</div>
+            <div className="text-[#F2F0EB] font-medium mt-1">{telemetry?.runtimeLabel || "Mendeteksi..."}</div>
           </div>
-          <div className="p-3 rounded-lg bg-[#111214] border border-[#2A2E35]">
-            <div className="text-[#8E939E]">Video Processing</div>
+          <div className="p-3 bg-[#14161A]">
+            <div className="text-[#8E939E]">Pemrosesan Video</div>
             <div className="text-[#F2F0EB] font-medium mt-1">
-              {telemetry?.hasFfmpeg ? "Hardware & Device Export Ready" : "Standard & Cloud Export Ready"}
+              {telemetry?.hasFfmpeg ? "Ekspor Perangkat Keras Siap" : "Ekspor Standar & Browser Siap"}
             </div>
           </div>
-          <div className="p-3 rounded-lg bg-[#111214] border border-[#2A2E35]">
-            <div className="text-[#8E939E]">Social Media Downloader</div>
+          <div className="p-3 bg-[#14161A]">
+            <div className="text-[#8E939E]">Pengunduh Media</div>
             <div className="text-[#F2F0EB] font-medium mt-1">
-              {telemetry?.hasYtdlp ? "Direct Device Downloader" : "Cloud Media Service"}
+              {telemetry?.hasYtdlp ? "Pengunduh Langsung Perangkat" : "Layanan Server Media"}
             </div>
           </div>
         </div>
@@ -186,21 +208,56 @@ export const SettingsView: React.FC = () => {
         {isTauriRuntime() && (
           <div className="pt-2 border-t border-[#2A2E35] flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-[#8E939E]">
-              Keep the built-in social media downloader compatible with the latest site updates.
+              Perbarui modul pengunduh bawaan agar tetap kompatibel dengan pembaruan situs terbaru.
               {updateNotice && <span className="ml-2 text-[#2E9E66] font-medium">{updateNotice}</span>}
             </div>
             <button
               type="button"
               disabled={updatingDownloader}
               onClick={() => void handleUpdateDownloader()}
-              className="min-h-[40px] px-3.5 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[44px] px-3.5 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               {updatingDownloader ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E85D2A]" />
               ) : (
                 <RefreshCw className="w-3.5 h-3.5 text-[#E85D2A]" />
               )}
-              Update Downloader
+              Perbarui Pengunduh
+            </button>
+          </div>
+        )}
+
+        {permStatus?.isAndroid && (
+          <div className="pt-3 border-t border-[#2A2E35] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1 text-xs">
+              <div className="flex items-center gap-1.5 font-semibold text-[#F2F0EB]">
+                <ShieldCheck className="w-4 h-4 text-[#E85D2A]" />
+                Izin Perangkat (Penyimpanan, Galeri &amp; Notifikasi)
+              </div>
+              <div className="text-[#8E939E]">
+                Galeri &amp; Penyimpanan:{" "}
+                <span className={permStatus.storageGranted ? "text-[#2E9E66] font-medium" : "text-[#E85D2A] font-medium"}>
+                  {permStatus.storageGranted ? "Diizinkan" : "Belum Diizinkan"}
+                </span>
+                {" · "}
+                Notifikasi:{" "}
+                <span className={permStatus.notificationsGranted ? "text-[#2E9E66] font-medium" : "text-[#E85D2A] font-medium"}>
+                  {permStatus.notificationsGranted ? "Diizinkan" : "Belum Diizinkan"}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={requestingPerm}
+              onClick={() => void handleRequestPermissions()}
+              className="min-h-[44px] px-3.5 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              {requestingPerm ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E85D2A]" />
+              ) : (
+                <ShieldCheck className="w-3.5 h-3.5 text-[#E85D2A]" />
+              )}
+              {permStatus.allGranted ? "Periksa Ulang Izin" : "Izinkan Akses"}
             </button>
           </div>
         )}
@@ -214,16 +271,16 @@ export const SettingsView: React.FC = () => {
               <KeyRound className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-[#F2F0EB]">Gemini API Key (Manual Entry)</h2>
+              <h2 className="text-base font-semibold text-[#F2F0EB]">Kunci API Gemini (Opsional)</h2>
               <p className="text-xs text-[#8E939E] mt-0.5 leading-relaxed">
-                Saved privately on this device. Your key is kept local and never shared with external services.
+                Disimpan secara lokal hanya di perangkat Anda untuk fitur peningkatan foto &amp; OCR cerdas.
               </p>
             </div>
           </div>
 
           <div className="space-y-2">
             <label htmlFor="gemini-key-input" className="block text-xs font-medium text-[#F2F0EB]">
-              API Key
+              Kunci API
             </label>
             <div className="flex gap-2">
               <div className="relative flex-1">
@@ -238,7 +295,7 @@ export const SettingsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowKey((v) => !v)}
-                  aria-label={showKey ? "Hide API key" : "Show API key"}
+                  aria-label={showKey ? "Sembunyikan kunci API" : "Tampilkan kunci API"}
                   className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[36px] min-h-[36px] flex items-center justify-center text-[#8E939E] hover:text-[#F2F0EB]"
                 >
                   {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -248,10 +305,10 @@ export const SettingsView: React.FC = () => {
                 type="button"
                 onClick={() => void handleTest()}
                 disabled={testing}
-                className="min-h-[44px] px-4 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] whitespace-nowrap flex items-center gap-2"
+                className="min-h-[44px] px-4 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] whitespace-nowrap flex items-center gap-2 shrink-0"
               >
                 {testing && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E85D2A]" />}
-                Test Key
+                Uji Kunci
               </button>
             </div>
           </div>
@@ -275,7 +332,7 @@ export const SettingsView: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#F2F0EB]">Studio Assistant & OCR Model</label>
+              <label className="block text-xs font-medium text-[#F2F0EB]">Model Teks &amp; OCR</label>
               <select
                 value={settings.preferredTextModel}
                 onChange={(e) =>
@@ -286,13 +343,13 @@ export const SettingsView: React.FC = () => {
                 }
                 className="w-full min-h-[44px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-sm text-[#F2F0EB] focus:outline-none focus:border-[#E85D2A]"
               >
-                <option value="gemini-4-hydrogen">gemini-4-hydrogen (Fast Studio Assistant)</option>
-                <option value="gemini-4-neon">gemini-4-neon (Deep Reasoning)</option>
+                <option value="gemini-4-hydrogen">gemini-4-hydrogen (Cepat)</option>
+                <option value="gemini-4-neon">gemini-4-neon (Detail Mendalam)</option>
               </select>
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#F2F0EB]">AI Photo HD & Cutout Model</label>
+              <label className="block text-xs font-medium text-[#F2F0EB]">Model Foto HD &amp; Potong Latar</label>
               <select
                 value={settings.preferredImageModel}
                 onChange={(e) =>
@@ -303,8 +360,8 @@ export const SettingsView: React.FC = () => {
                 }
                 className="w-full min-h-[44px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-sm text-[#F2F0EB] focus:outline-none focus:border-[#E85D2A]"
               >
-                <option value="gemini-3.1-flash-lite-image">gemini-3.1-flash-lite-image (Fast Image Edit)</option>
-                <option value="gemini-nano-banana-2.1">gemini-nano-banana-2.1 (2K/4K Studio Edit)</option>
+                <option value="gemini-3.1-flash-lite-image">gemini-3.1-flash-lite-image (Cepat)</option>
+                <option value="gemini-nano-banana-2.1">gemini-nano-banana-2.1 (Kualitas Studio)</option>
               </select>
             </div>
           </div>
@@ -317,17 +374,17 @@ export const SettingsView: React.FC = () => {
               <Server className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-[#F2F0EB]">Companion Server URL (Optional)</h2>
+              <h2 className="text-base font-semibold text-[#F2F0EB]">Alamat Server Pendamping (Opsional)</h2>
               <p className="text-xs text-[#8E939E] mt-0.5 leading-relaxed">
-                Optional server address for mobile APK fallback downloading and remote AI routing (e.g. your PC or cloud
-                server URL). Leave empty to use built-in device tools directly.
+                Alamat server opsional untuk unduhan cadangan di APK mobile (misalnya URL PC atau server cloud Anda).
+                Kosongkan untuk langsung menggunakan alat bawaan perangkat.
               </p>
             </div>
           </div>
 
           <div className="space-y-2">
             <label htmlFor="companion-server-input" className="block text-xs font-medium text-[#F2F0EB]">
-              Server Base URL
+              URL Server
             </label>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
@@ -335,7 +392,7 @@ export const SettingsView: React.FC = () => {
                 type="url"
                 value={settings.companionServerUrl || ""}
                 onChange={(e) => setSettings((s) => ({ ...s, companionServerUrl: e.target.value }))}
-                placeholder="https://your-server.example or http://192.168.1.10:3000"
+                placeholder="https://server-anda.contoh atau http://192.168.1.10:3000"
                 className="flex-1 min-h-[44px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] font-mono-tabular text-sm text-[#F2F0EB] placeholder-[#8E939E]/50 focus:outline-none focus:border-[#E85D2A]"
               />
               <button
@@ -345,7 +402,7 @@ export const SettingsView: React.FC = () => {
                 className="min-h-[44px] px-4 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] whitespace-nowrap flex items-center justify-center gap-2 shrink-0"
               >
                 {testingServer && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E85D2A]" />}
-                Test Server
+                Uji Server
               </button>
             </div>
           </div>
@@ -370,10 +427,10 @@ export const SettingsView: React.FC = () => {
 
         {/* Export Defaults */}
         <section className="rounded-xl border border-[#2A2E35] bg-[#181A1E] p-5 space-y-4">
-          <h2 className="text-base font-semibold text-[#F2F0EB]">Default Export Preferences</h2>
+          <h2 className="text-base font-semibold text-[#F2F0EB]">Preferensi Ekspor Bawaan</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#F2F0EB]">Default Image Format</label>
+              <label className="block text-xs font-medium text-[#F2F0EB]">Format Gambar Bawaan</label>
               <select
                 value={settings.defaultImageFormat}
                 onChange={(e) =>
@@ -384,15 +441,15 @@ export const SettingsView: React.FC = () => {
                 }
                 className="w-full min-h-[44px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-sm text-[#F2F0EB]"
               >
-                <option value="png">PNG (Lossless)</option>
-                <option value="webp">WebP (Compact)</option>
+                <option value="png">PNG (Tanpa Kompresi)</option>
+                <option value="webp">WebP (Ringkas)</option>
                 <option value="jpeg">JPEG (Universal)</option>
               </select>
             </div>
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[#F2F0EB]">Default Quality</span>
+                <span className="font-medium text-[#F2F0EB]">Kualitas Bawaan</span>
                 <span className="font-mono-tabular text-[#8E939E]">{settings.defaultQuality}%</span>
               </div>
               <input
@@ -411,19 +468,19 @@ export const SettingsView: React.FC = () => {
           <button
             type="button"
             onClick={() => setSettings({ ...DEFAULT_SETTINGS })}
-            className="min-h-[44px] px-4 rounded-lg border border-[#2A2E35] text-xs font-medium text-[#8E939E] hover:text-[#F2F0EB]"
+            className="min-h-[44px] px-4 rounded-lg border border-[#2A2E35] text-xs font-medium text-[#8E939E] hover:text-[#F2F0EB] whitespace-nowrap"
           >
-            Reset Defaults
+            Reset Bawaan
           </button>
 
           <div className="flex items-center gap-3">
             {savedNotice && <span className="text-xs text-[#2E9E66]">{savedNotice}</span>}
             <button
               type="submit"
-              className="min-h-[44px] px-5 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-sm font-semibold flex items-center gap-2"
+              className="min-h-[44px] px-5 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-sm font-semibold flex items-center gap-2 whitespace-nowrap"
             >
               <Save className="w-4 h-4" />
-              Save Settings
+              Simpan Pengaturan
             </button>
           </div>
         </div>

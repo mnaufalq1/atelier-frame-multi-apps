@@ -5,14 +5,15 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Circle,
   Clapperboard,
-  ClipboardPaste,
   Download,
   ExternalLink,
   Film,
   FolderCheck,
   Image as ImageIcon,
   KeyRound,
+  Link2,
   Loader2,
   Music,
   RefreshCw,
@@ -56,14 +57,7 @@ interface VideoDownloaderStudioProps {
 type WizardStep = 1 | 2 | 3;
 type DownloadStageKey = "extract" | "download" | "merge" | "save";
 
-const PLATFORMS: Array<{ id: SocialPlatform; label: string; placeholder: string }> = [
-  { id: "auto", label: "Semua / Auto", placeholder: "Tempel tautan YouTube, TikTok, Instagram, Facebook, atau Pinterest..." },
-  { id: "youtube", label: "YouTube", placeholder: "https://www.youtube.com/watch?v=... atau https://youtu.be/..." },
-  { id: "tiktok", label: "TikTok", placeholder: "https://www.tiktok.com/@user/video/... atau https://vt.tiktok.com/..." },
-  { id: "instagram", label: "Instagram", placeholder: "https://www.instagram.com/reel/... atau /p/..." },
-  { id: "facebook", label: "Facebook", placeholder: "https://www.facebook.com/watch/?v=... atau https://fb.watch/..." },
-  { id: "pinterest", label: "Pinterest", placeholder: "https://www.pinterest.com/pin/... atau https://pin.it/..." },
-];
+const URL_PLACEHOLDER = "Tempel tautan YouTube, TikTok, Instagram, Facebook, atau Pinterest...";
 
 const DOWNLOAD_STAGES: Array<{ key: DownloadStageKey; title: string; subtitle: string }> = [
   {
@@ -88,14 +82,56 @@ const DOWNLOAD_STAGES: Array<{ key: DownloadStageKey; title: string; subtitle: s
   },
 ];
 
-function detectPlatformClient(raw: string): SocialPlatform {
-  const low = raw.toLowerCase();
-  if (low.includes("youtube.com") || low.includes("youtu.be")) return "youtube";
-  if (low.includes("tiktok.com")) return "tiktok";
-  if (low.includes("instagram.com") || low.includes("instagr.am")) return "instagram";
-  if (low.includes("facebook.com") || low.includes("fb.watch") || low.includes("fb.com")) return "facebook";
-  if (low.includes("pinterest.") || low.includes("pin.it")) return "pinterest";
-  return "auto";
+function detectPlatformBadge(raw: string): {
+  platform: SocialPlatform;
+  label: string;
+  identified: boolean;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { platform: "auto", label: "Deteksi Otomatis", identified: false };
+  }
+  const low = trimmed.toLowerCase();
+  if (low.includes("youtube.com") || low.includes("youtu.be")) {
+    return { platform: "youtube", label: "YouTube", identified: true };
+  }
+  if (low.includes("tiktok.com")) {
+    return { platform: "tiktok", label: "TikTok", identified: true };
+  }
+  if (low.includes("instagram.com") || low.includes("instagr.am")) {
+    return { platform: "instagram", label: "Instagram", identified: true };
+  }
+  if (low.includes("facebook.com") || low.includes("fb.watch") || low.includes("fb.com")) {
+    return { platform: "facebook", label: "Facebook", identified: true };
+  }
+  if (low.includes("pinterest.") || low.includes("pin.it")) {
+    return { platform: "pinterest", label: "Pinterest", identified: true };
+  }
+  if (low.includes("x.com/") || low.includes("twitter.com/")) {
+    return { platform: "auto", label: "X / Twitter", identified: true };
+  }
+  if (low.includes("threads.net")) {
+    return { platform: "auto", label: "Threads", identified: true };
+  }
+  if (low.includes("reddit.com") || low.includes("redd.it")) {
+    return { platform: "auto", label: "Reddit", identified: true };
+  }
+  if (low.includes("vimeo.com")) {
+    return { platform: "auto", label: "Vimeo", identified: true };
+  }
+  if (/\.(mp4|webm|mov|m4v|mp3|m4a|jpg|jpeg|png|webp)(\?|#|$)/i.test(low)) {
+    return { platform: "direct", label: "Media Langsung", identified: true };
+  }
+  try {
+    const parsed = new URL(trimmed.startsWith("http") ? trimmed : `https://${trimmed}`);
+    const host = parsed.hostname.replace(/^www\./i, "");
+    if (host.includes(".")) {
+      return { platform: "auto", label: host, identified: true };
+    }
+  } catch {
+    // partial URL while typing
+  }
+  return { platform: "auto", label: "Deteksi Otomatis", identified: false };
 }
 
 function inferStreamMode(stream: InspectedVideoStream): "video" | "audio" | "image" {
@@ -122,13 +158,15 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
   onOpenSettings,
 }) => {
   const [step, setStep] = useState<WizardStep>(1);
-  const [selectedPlatform, setSelectedPlatform] = useState<SocialPlatform>("auto");
   const [url, setUrl] = useState("");
   const [pasteHint, setPasteHint] = useState<string | null>(null);
   const [inspecting, setInspecting] = useState(false);
   const [info, setInfo] = useState<InspectedVideoInfo | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
   const [showInlinePlayer, setShowInlinePlayer] = useState(false);
+  const [previewMediaError, setPreviewMediaError] = useState(false);
+  const [thumbProxyAttempted, setThumbProxyAttempted] = useState(false);
+  const [thumbLoadFailed, setThumbLoadFailed] = useState(false);
 
   const [downloading, setDownloading] = useState(false);
   const [activeStageIdx, setActiveStageIdx] = useState<number>(0);
@@ -167,14 +205,6 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
     };
   }, []);
 
-  useEffect(() => {
-    if (!url.trim()) return;
-    const detected = detectPlatformClient(url);
-    if (detected !== "auto") {
-      setSelectedPlatform(detected);
-    }
-  }, [url]);
-
   const stopTimers = () => {
     if (pollTimerRef.current !== null) {
       window.clearTimeout(pollTimerRef.current);
@@ -186,41 +216,7 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
     }
   };
 
-  const activePlatformMeta = PLATFORMS.find((p) => p.id === selectedPlatform) || PLATFORMS[0];
-
-  const handlePasteReplace = async (autoInspect = false) => {
-    setPasteHint(null);
-    setError(null);
-    try {
-      if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
-        const clip = (await navigator.clipboard.readText()).trim();
-        if (clip) {
-          setUrl(clip);
-          setInfo(null);
-          setDownloadFinished(false);
-          setCompletedMeta(null);
-          setStep(1);
-          if (autoInspect && /^https?:\/\//i.test(clip)) {
-            await runInspect(clip);
-          } else {
-            setPasteHint("Tautan baru ditempel. Ketuk 'Cek & Pratinjau Video'.");
-          }
-          return;
-        }
-      }
-    } catch {
-      // Clipboard read denied on some mobile WebViews — fall back cleanly
-    }
-    setUrl("");
-    setInfo(null);
-    setDownloadFinished(false);
-    setCompletedMeta(null);
-    setStep(1);
-    window.setTimeout(() => {
-      urlInputRef.current?.focus();
-    }, 60);
-    setPasteHint("Silakan tempel langsung tautan baru di kolom di atas.");
-  };
+  const detectedBadge = detectPlatformBadge(url);
 
   const handleResetForNewLink = () => {
     stopTimers();
@@ -255,9 +251,13 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
     setCompletedMeta(null);
     setSelectedIdx(0);
     setShowInlinePlayer(false);
+    setPreviewMediaError(false);
+    setThumbProxyAttempted(false);
+    setThumbLoadFailed(false);
 
     try {
-      const data = await inspectMediaUrl(targetUrl, selectedPlatform, {
+      const targetBadge = detectPlatformBadge(targetUrl);
+      const data = await inspectMediaUrl(targetUrl, targetBadge.platform, {
         cookiesTxt: cookiesTxt.trim() || undefined,
         customMirrorUrl: customMirrorUrl.trim() || undefined,
       });
@@ -698,13 +698,36 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
       : getMediaProxyUrl(selectedStream, makeSafeFilename(selectedStream), true)
     : "";
 
+  const resolvedThumbnailUrl =
+    !info?.thumbnailUrl || thumbLoadFailed
+      ? null
+      : thumbProxyAttempted && !isStandaloneApkWithoutServer()
+        ? getMediaProxyUrl(
+            {
+              label: "Cover Thumbnail",
+              format: "JPG",
+              quality: "Cover",
+              sizeBytes: null,
+              downloadUrl: info.thumbnailUrl,
+              mimeType: "image/jpeg",
+              isImage: true,
+            },
+            "thumbnail.jpg",
+            true
+          )
+        : info.thumbnailUrl;
+
+  const isTikTokStandalonePreDownload =
+    info?.platform === "tiktok" && isStandaloneApkWithoutServer() && !activeVerifiedJob;
+  const useThumbnailFallback = previewMediaError || isTikTokStandalonePreDownload;
+
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-4xl w-full mx-auto space-y-5 pb-8">
       {/* Header */}
       <div className="border-b border-[#2A2E35] pb-4 space-y-1">
-        <h1 className="font-display text-2xl font-bold text-[#F2F0EB]">Social Media &amp; Pinterest Downloader</h1>
+        <h1 className="font-display text-2xl font-bold text-[#F2F0EB]">Pengunduh Video Sosial</h1>
         <p className="text-sm text-[#8E939E]">
-          Unduh video, audio, dan cover dari YouTube, TikTok, Instagram, Facebook, dan Pinterest dalam 3 langkah mudah.
+          Unduh video, audio, dan sampul dari YouTube, TikTok, Instagram, Facebook, dan Pinterest dalam 3 langkah mudah.
         </p>
       </div>
 
@@ -764,7 +787,7 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-[#DC3E3E] shrink-0 mt-0.5" />
             <div className="space-y-1 min-w-0">
-              <div className="font-semibold">Downloader Error</div>
+              <div className="font-semibold">Gagal Mengunduh</div>
               <div className="text-[#F2F0EB]/90 leading-relaxed break-words">{error}</div>
             </div>
           </div>
@@ -775,26 +798,26 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
                 type="button"
                 disabled={updatingDownloader}
                 onClick={() => void handleUpdateDownloader()}
-                className="min-h-[40px] px-3.5 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold inline-flex items-center gap-1.5"
+                className="min-h-[44px] px-3.5 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 {updatingDownloader ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                {updatingDownloader ? "Updating..." : "Update Downloader"}
+                {updatingDownloader ? "Memperbarui..." : "Perbarui Pengunduh"}
               </button>
             )}
             {onOpenSettings && (
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="min-h-[40px] px-3.5 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-[#F2F0EB] font-semibold inline-flex items-center gap-1.5"
+                className="min-h-[44px] px-3.5 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-[#F2F0EB] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Settings className="w-3.5 h-3.5 text-[#E85D2A]" />
-                Companion Server Settings
+                Pengaturan Server
               </button>
             )}
             <button
               type="button"
               onClick={() => setShowYoutubeAuth(true)}
-              className="min-h-[40px] px-3 rounded-lg border border-[#2A2E35] bg-[#181A1E] text-[#8E939E] hover:text-[#F2F0EB] font-medium inline-flex items-center gap-1.5"
+              className="min-h-[44px] px-3 rounded-lg border border-[#2A2E35] bg-[#181A1E] text-[#8E939E] hover:text-[#F2F0EB] font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <KeyRound className="w-3.5 h-3.5 text-[#E85D2A]" />
               Cookies / Mirror
@@ -816,33 +839,29 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
           <div className="space-y-1">
             <h2 className="font-display text-lg font-semibold text-[#F2F0EB]">Langkah 1 · Tempel Tautan Video</h2>
             <p className="text-xs text-[#8E939E]">
-              Ketuk <strong>Tempel &amp; Ganti Link</strong> untuk menempel tautan baru secara otomatis tanpa perlu
-              menghapus tautan sebelumnya.
+              Tempel tautan video di kolom di bawah, maka sistem akan otomatis mendeteksi link tautan yang Anda taruh.
             </p>
           </div>
 
-          {/* Platform Chips */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {PLATFORMS.map((p) => {
-              const active = selectedPlatform === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setSelectedPlatform(p.id)}
-                  className={`min-h-[40px] px-3 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                    active
-                      ? "border-[#E85D2A] bg-[#E85D2A] text-[#111214]"
-                      : "border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB]"
-                  }`}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
+          {/* Auto-Detected Platform Card */}
+          <div className="flex items-center">
+            <div
+              className={`inline-flex items-center gap-2 min-h-[40px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
+                detectedBadge.identified
+                  ? "border-[#E85D2A]/60 bg-[#E85D2A]/12 text-[#F2F0EB]"
+                  : "border-[#2A2E35] bg-[#111214] text-[#8E939E]"
+              }`}
+            >
+              <Link2
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  detectedBadge.identified ? "text-[#E85D2A]" : "text-[#8E939E]"
+                }`}
+              />
+              <span>{detectedBadge.label}</span>
+            </div>
           </div>
 
-          {/* Touch-Friendly URL Input with Auto-Select + Inline Clear + One-Tap Paste & Replace */}
+          {/* Touch-Friendly URL Input with Auto-Select + Inline Clear */}
           <form onSubmit={handleInspectSubmit} className="space-y-3">
             <div className="relative flex items-center">
               <input
@@ -858,7 +877,7 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
                   setUrl(e.target.value);
                   setPasteHint(null);
                 }}
-                placeholder={activePlatformMeta.placeholder}
+                placeholder={URL_PLACEHOLDER}
                 className="w-full min-h-[50px] pl-4 pr-11 rounded-xl bg-[#111214] border border-[#2A2E35] text-sm text-[#F2F0EB] placeholder-[#8E939E]/60 focus:outline-none focus:border-[#E85D2A]"
               />
               {url.length > 0 && (
@@ -879,20 +898,11 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
 
             {pasteHint && <p className="text-xs text-[#2E9E66]">{pasteHint}</p>}
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-              <button
-                type="button"
-                onClick={() => void handlePasteReplace(false)}
-                className="sm:col-span-5 min-h-[46px] px-4 rounded-xl bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-2 transition-colors"
-              >
-                <ClipboardPaste className="w-4 h-4 text-[#E85D2A]" />
-                Tempel &amp; Ganti Link
-              </button>
-
+            <div>
               <button
                 type="submit"
                 disabled={inspecting || !url.trim()}
-                className="sm:col-span-7 min-h-[46px] px-5 rounded-xl bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
+                className="w-full min-h-[46px] px-5 rounded-xl bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
               >
                 {inspecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
                 {inspecting ? "Memeriksa Tautan..." : "Cek & Pratinjau Video"}
@@ -908,30 +918,30 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
                   type="button"
                   disabled={updatingDownloader}
                   onClick={() => void handleUpdateDownloader()}
-                  className="text-[#F2F0EB] hover:text-[#E85D2A] inline-flex items-center gap-1.5 min-h-[36px]"
+                  className="text-[#F2F0EB] hover:text-[#E85D2A] inline-flex items-center gap-1.5 min-h-[40px] whitespace-nowrap"
                 >
                   {updatingDownloader ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E85D2A]" />
                   ) : (
                     <RefreshCw className="w-3.5 h-3.5 text-[#E85D2A]" />
                   )}
-                  Update Downloader
+                  Perbarui Pengunduh
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setShowYoutubeAuth((v) => !v)}
-                className="text-[#8E939E] hover:text-[#F2F0EB] inline-flex items-center gap-1 min-h-[36px]"
+                className="text-[#8E939E] hover:text-[#F2F0EB] inline-flex items-center gap-1 min-h-[40px] whitespace-nowrap"
               >
                 <KeyRound className="w-3.5 h-3.5 text-[#E85D2A]" />
-                {showYoutubeAuth ? "Sembunyikan Cookies" : "YouTube Cookies / Mirror"}
+                {showYoutubeAuth ? "Sembunyikan Cookies" : "Cookies YouTube / Mirror"}
               </button>
             </div>
 
             <button
               type="button"
               onClick={() => setUrl("https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4")}
-              className="text-[#E85D2A] hover:underline min-h-[36px]"
+              className="text-[#E85D2A] hover:underline min-h-[40px] whitespace-nowrap"
             >
               Coba Stream MP4
             </button>
@@ -949,9 +959,9 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
                 Muat berkas cookies.txt atau masukkan URL mirror jika video meminta login.
               </p>
             </div>
-            <label className="min-h-[36px] px-3 rounded-lg border border-[#2A2E35] bg-[#111214] hover:border-[#E85D2A] text-xs font-medium text-[#F2F0EB] inline-flex items-center gap-1.5 cursor-pointer shrink-0">
+            <label className="min-h-[40px] px-3 rounded-lg border border-[#2A2E35] bg-[#111214] hover:border-[#E85D2A] text-xs font-medium text-[#F2F0EB] inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap">
               <Upload className="w-3.5 h-3.5 text-[#E85D2A]" />
-              Upload Cookies
+              Unggah Cookies
               <input
                 type="file"
                 accept=".txt"
@@ -1012,24 +1022,23 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
               <ArrowLeft className="w-3.5 h-3.5" />
               Ganti Tautan
             </button>
-            <button
-              type="button"
-              onClick={() => void handlePasteReplace(false)}
-              className="min-h-[38px] px-3 rounded-lg border border-[#2A2E35] bg-[#181A1E] text-xs font-medium text-[#E85D2A] inline-flex items-center gap-1.5"
-            >
-              <ClipboardPaste className="w-3.5 h-3.5" />
-              Tempel Link Baru
-            </button>
           </div>
 
           {/* Media Summary */}
           <div className="p-4 sm:p-5 border-b border-[#2A2E35] flex flex-col sm:flex-row gap-4 items-start justify-between">
             <div className="flex flex-col sm:flex-row gap-4 items-start min-w-0 flex-1">
-              {info.thumbnailUrl ? (
+              {resolvedThumbnailUrl ? (
                 <img
-                  src={info.thumbnailUrl}
+                  src={resolvedThumbnailUrl}
                   alt={info.title}
                   referrerPolicy="no-referrer"
+                  onError={() => {
+                    if (!thumbProxyAttempted && !isStandaloneApkWithoutServer()) {
+                      setThumbProxyAttempted(true);
+                    } else {
+                      setThumbLoadFailed(true);
+                    }
+                  }}
                   className="w-full sm:w-44 aspect-video object-cover rounded-lg border border-[#2A2E35] shrink-0"
                 />
               ) : (
@@ -1062,10 +1071,22 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
                   {selectedStream && (
                     <button
                       type="button"
-                      onClick={() => setShowInlinePlayer((v) => !v)}
+                      onClick={() => {
+                        setShowInlinePlayer((v) => {
+                          const next = !v;
+                          if (next) setPreviewMediaError(false);
+                          return next;
+                        });
+                      }}
                       className="min-h-[36px] px-3 rounded-lg border border-[#2A2E35] bg-[#111214] text-xs font-medium text-[#F2F0EB]"
                     >
-                      {showInlinePlayer ? "Tutup Pratinjau Player" : "Lihat Pratinjau Video"}
+                      {showInlinePlayer
+                        ? useThumbnailFallback && !selectedStream.isImage && !selectedStream.isAudioOnly
+                          ? "Tutup Thumbnail"
+                          : "Tutup Pratinjau Player"
+                        : useThumbnailFallback && !selectedStream.isImage && !selectedStream.isAudioOnly
+                          ? "Lihat Thumbnail Video"
+                          : "Lihat Pratinjau Video"}
                     </button>
                   )}
                   {firstVideoStream && !isStandaloneApkWithoutServer() && (
@@ -1088,9 +1109,9 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
             </div>
           </div>
 
-          {/* Optional Inline Preview Player */}
+          {/* Optional Inline Preview Player (with automatic thumbnail fallback) */}
           {showInlinePlayer && selectedStream && (
-            <div className="p-4 bg-[#111214] border-b border-[#2A2E35] flex flex-col items-center gap-2">
+            <div className="p-4 bg-[#111214] border-b border-[#2A2E35] flex flex-col items-center gap-2.5">
               {selectedStream.isImage ? (
                 <img
                   src={previewSourceUrl}
@@ -1099,14 +1120,54 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
                   className="max-h-[300px] rounded-lg border border-[#2A2E35] object-contain"
                 />
               ) : selectedStream.isAudioOnly ? (
-                <audio key={previewSourceUrl} controls src={previewSourceUrl} className="w-full max-w-md" />
+                previewMediaError ? (
+                  <p className="text-xs text-[#8E939E] py-3">
+                    Pratinjau audio tidak dapat diputar langsung. Ketuk Download &amp; Simpan di bawah untuk mengunduh MP3.
+                  </p>
+                ) : (
+                  <audio
+                    key={previewSourceUrl}
+                    controls
+                    src={previewSourceUrl}
+                    onError={() => setPreviewMediaError(true)}
+                    className="w-full max-w-md"
+                  />
+                )
+              ) : useThumbnailFallback ? (
+                <div className="w-full max-w-md flex flex-col items-center gap-2.5 text-center">
+                  {resolvedThumbnailUrl ? (
+                    <img
+                      src={resolvedThumbnailUrl}
+                      alt={info.title}
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (!thumbProxyAttempted && !isStandaloneApkWithoutServer()) {
+                          setThumbProxyAttempted(true);
+                        } else {
+                          setThumbLoadFailed(true);
+                        }
+                      }}
+                      className="max-h-[300px] w-auto rounded-lg border border-[#2A2E35] object-contain"
+                    />
+                  ) : (
+                    <div className="w-full aspect-video max-h-[240px] rounded-lg border border-[#2A2E35] bg-[#181A1E] flex flex-col items-center justify-center gap-2 text-[#8E939E]">
+                      <Film className="w-8 h-8 text-[#E85D2A]" />
+                      <span className="text-xs">Thumbnail tidak tersedia</span>
+                    </div>
+                  )}
+                  <p className="text-[11px] text-[#8E939E]">
+                    Pratinjau video tidak didukung oleh tautan ini — menampilkan thumbnail video. Ketuk{" "}
+                    <span className="text-[#F2F0EB] font-medium">Download &amp; Simpan</span> untuk mengunduh video lengkap.
+                  </p>
+                </div>
               ) : (
                 <video
                   key={previewSourceUrl}
                   src={previewSourceUrl}
-                  poster={info.thumbnailUrl || undefined}
+                  poster={resolvedThumbnailUrl || undefined}
                   controls
                   playsInline
+                  onError={() => setPreviewMediaError(true)}
                   className="max-h-[300px] w-full max-w-2xl rounded-lg border border-[#2A2E35] bg-black"
                 />
               )}
@@ -1129,7 +1190,10 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
                   return (
                     <div
                       key={idx}
-                      onClick={() => setSelectedIdx(idx)}
+                      onClick={() => {
+                        setSelectedIdx(idx);
+                        setPreviewMediaError(false);
+                      }}
                       className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer transition-all ${
                         selected
                           ? "border-[#E85D2A] bg-[#E85D2A]/12"
@@ -1156,7 +1220,7 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
                           rel="noreferrer"
                           onClick={(e) => e.stopPropagation()}
                           aria-label="Buka sumber langsung"
-                          className="min-h-[38px] min-w-[38px] rounded-lg border border-[#2A2E35] text-[#8E939E] hover:text-[#F2F0EB] inline-flex items-center justify-center"
+                          className="hidden lg:inline-flex min-h-[38px] min-w-[38px] rounded-lg border border-[#2A2E35] text-[#8E939E] hover:text-[#F2F0EB] items-center justify-center"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>
@@ -1237,7 +1301,7 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
                     ) : isActive ? (
                       <Loader2 className="w-4 h-4 text-[#E85D2A] animate-spin" />
                     ) : (
-                      <span className="w-4 h-4 rounded-full border border-[#3A404A] block" />
+                      <Circle className="w-4 h-4 text-[#3A404A]" />
                     )}
                   </div>
                   <div className="min-w-0">
@@ -1272,21 +1336,13 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => void handlePasteReplace(false)}
-                  className="min-h-[44px] px-4 rounded-xl bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-xs font-semibold inline-flex items-center justify-center gap-2"
-                >
-                  <ClipboardPaste className="w-4 h-4" />
-                  Tempel Link Baru (Clipboard)
-                </button>
+              <div className="pt-1">
                 <button
                   type="button"
                   onClick={handleResetForNewLink}
-                  className="min-h-[44px] px-4 rounded-xl bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] inline-flex items-center justify-center gap-2"
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap"
                 >
-                  <ArrowRight className="w-4 h-4 text-[#E85D2A]" />
+                  <ArrowRight className="w-4 h-4" />
                   Unduh Video Lain
                 </button>
               </div>
@@ -1295,7 +1351,7 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
                 <button
                   type="button"
                   onClick={() => void triggerFileDownload(completedMeta.reSaveUrl!, completedMeta.fileName)}
-                  className="w-full min-h-[40px] px-3.5 rounded-lg border border-[#2E9E66]/40 text-xs font-medium text-[#F2F0EB] inline-flex items-center justify-center gap-1.5"
+                  className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#2E9E66]/40 text-xs font-medium text-[#F2F0EB] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5 text-[#2E9E66]" />
                   Simpan Ulang ke Perangkat
@@ -1309,7 +1365,7 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
               <button
                 type="button"
                 onClick={() => setStep(info ? 2 : 1)}
-                className="min-h-[42px] px-4 rounded-lg border border-[#2A2E35] bg-[#202328] text-xs font-semibold text-[#F2F0EB] inline-flex items-center gap-1.5"
+                className="min-h-[44px] px-4 rounded-lg border border-[#2A2E35] bg-[#202328] text-xs font-semibold text-[#F2F0EB] inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 {info ? "Kembali Pilih Kualitas" : "Kembali ke Tautan"}
@@ -1318,7 +1374,7 @@ export const VideoDownloaderStudio: React.FC<VideoDownloaderStudioProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleDownloadStream(selectedIdx)}
-                  className="min-h-[42px] px-4 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-xs font-semibold inline-flex items-center gap-1.5"
+                  className="min-h-[44px] px-4 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   Coba Lagi

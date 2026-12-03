@@ -124,9 +124,9 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
       <div className="flex-1 flex flex-col min-w-0 p-4 sm:p-6 space-y-4 overflow-y-auto">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2A2E35] pb-4">
           <div>
-            <h1 className="font-display text-2xl font-bold text-[#F2F0EB]">Batch File Optimizer</h1>
+            <h1 className="font-display text-2xl font-bold text-[#F2F0EB]">Pengoptimal Berkas Massal</h1>
             <p className="text-xs text-[#8E939E] mt-0.5">
-              Compress images and PDFs with live byte-savings preview before downloading individually or as a ZIP.
+              Kompres gambar dan dokumen PDF dengan pratinjau penghematan ukuran langsung sebelum mengunduh ZIP.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -144,31 +144,31 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
-              className="min-h-[42px] px-4 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-xs font-semibold flex items-center gap-1.5"
+              className="min-h-[44px] px-4 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
-              Add Files
+              Tambah Berkas
             </button>
           </div>
         </div>
 
         {items.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[#2A2E35] bg-[#181A1E] p-10 text-center space-y-4">
-            <p className="text-sm text-[#8E939E]">Drop or select multiple images/PDFs to inspect compression savings.</p>
-            <div className="flex justify-center gap-2">
+            <p className="text-sm text-[#8E939E]">Pilih beberapa gambar atau dokumen PDF untuk melihat hasil kompresi.</p>
+            <div className="flex flex-wrap justify-center gap-2">
               <button
                 type="button"
                 onClick={() => inputRef.current?.click()}
-                className="min-h-[42px] px-4 rounded-lg bg-[#E85D2A] text-[#111214] text-xs font-semibold"
+                className="min-h-[44px] px-4 rounded-lg bg-[#E85D2A] text-[#111214] text-xs font-semibold whitespace-nowrap"
               >
-                Select Files
+                Pilih Berkas
               </button>
               <button
                 type="button"
                 onClick={() => void handleLoadSamples()}
-                className="min-h-[42px] px-4 rounded-lg bg-[#202328] border border-[#2A2E35] text-xs text-[#F2F0EB]"
+                className="min-h-[44px] px-4 rounded-lg bg-[#202328] border border-[#2A2E35] text-xs text-[#F2F0EB] whitespace-nowrap"
               >
-                Load 4 Studio Samples
+                Muat 4 Sampel Studio
               </button>
             </div>
           </div>
@@ -178,7 +178,7 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
             {previewItem && previewItem.kind === "image" && (
               <div className="rounded-xl border border-[#2A2E35] bg-[#181A1E] p-4 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
                 <div className="space-y-1">
-                  <div className="text-[11px] text-[#8E939E]">Original ({formatBytes(previewItem.originalBytes)})</div>
+                  <div className="text-[11px] text-[#8E939E]">Asli ({formatBytes(previewItem.originalBytes)})</div>
                   <img
                     src={previewItem.dataUrl}
                     alt={previewItem.name}
@@ -188,11 +188,11 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
                 </div>
                 <div className="space-y-1">
                   <div className="text-[11px] text-[#2E9E66] font-mono-tabular">
-                    Optimized Preview ({formatBytes(previewItem.optimizedBytes ?? previewItem.originalBytes)})
+                    Hasil Optimasi ({formatBytes(previewItem.optimizedBytes ?? previewItem.originalBytes)})
                   </div>
                   <img
                     src={previewItem.optimizedDataUrl || previewItem.dataUrl}
-                    alt="Optimized preview"
+                    alt="Pratinjau hasil optimasi"
                     referrerPolicy="no-referrer"
                     className="w-full h-44 object-contain rounded bg-[#111214] border border-[#2A2E35]"
                   />
@@ -224,10 +224,10 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
                         <button
                           type="button"
                           onClick={() => setSelectedPreviewId(item.id)}
-                          className="min-h-[34px] px-2.5 rounded border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1"
+                          className="min-h-[40px] px-3 rounded border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1.5 whitespace-nowrap"
                         >
                           <Eye className="w-3.5 h-3.5" />
-                          Inspect
+                          Pratinjau
                         </button>
                       )}
                       {item.optimizedDataUrl && (
@@ -250,17 +250,17 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
                               createdAt: Date.now(),
                             });
                           }}
-                          className="min-h-[34px] px-2.5 rounded bg-[#202328] text-xs text-[#F2F0EB] flex items-center gap-1"
+                          className="min-h-[40px] px-3 rounded bg-[#202328] text-xs text-[#F2F0EB] flex items-center gap-1.5 whitespace-nowrap"
                         >
                           <Download className="w-3.5 h-3.5 text-[#E85D2A]" />
-                          Save
+                          Simpan
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => setItems((prev) => prev.filter((x) => x.id !== item.id))}
-                        aria-label="Remove item"
-                        className="min-w-[34px] min-h-[34px] rounded border border-[#2A2E35] text-[#8E939E] hover:text-[#DC3E3E] flex items-center justify-center"
+                        aria-label="Hapus berkas"
+                        className="min-w-[40px] min-h-[40px] rounded border border-[#2A2E35] text-[#8E939E] hover:text-[#DC3E3E] flex items-center justify-center"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -275,17 +275,17 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
 
       {/* Optimizer Inspector */}
       <aside className="w-full lg:w-[320px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#2A2E35] bg-[#181A1E] p-4 space-y-5">
-        <h2 className="font-display text-base font-semibold text-[#F2F0EB]">Compression Profile</h2>
+        <h2 className="font-display text-base font-semibold text-[#F2F0EB]">Profil Kompresi</h2>
 
         <div className="space-y-1.5">
-          <div className="text-xs font-medium text-[#F2F0EB]">Image Target Format</div>
+          <div className="text-xs font-medium text-[#F2F0EB]">Format Tujuan Gambar</div>
           <div className="grid grid-cols-3 gap-1.5">
             {(["webp", "jpeg", "png"] as const).map((fmt) => (
               <button
                 key={fmt}
                 type="button"
                 onClick={() => setImageFormat(fmt)}
-                className={`min-h-[38px] rounded-md border text-xs font-semibold uppercase ${
+                className={`min-h-[40px] rounded-md border text-xs font-semibold uppercase ${
                   imageFormat === fmt
                     ? "border-[#E85D2A] bg-[#E85D2A]/20 text-[#F2F0EB]"
                     : "border-[#2A2E35] bg-[#111214] text-[#8E939E]"
@@ -299,7 +299,7 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
 
         <div>
           <div className="flex justify-between text-xs mb-1">
-            <span className="text-[#8E939E]">Quality Target</span>
+            <span className="text-[#8E939E]">Target Kualitas</span>
             <span className="font-mono-tabular text-[#F2F0EB]">{quality}%</span>
           </div>
           <input
@@ -313,29 +313,29 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-[#F2F0EB] mb-1">Max Image Width</label>
+          <label className="block text-xs font-medium text-[#F2F0EB] mb-1">Lebar Maksimal Gambar</label>
           <select
             value={maxWidth}
             onChange={(e) => setMaxWidth(Number(e.target.value))}
-            className="w-full min-h-[40px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs font-mono-tabular text-[#F2F0EB]"
+            className="w-full min-h-[42px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs font-mono-tabular text-[#F2F0EB]"
           >
             <option value={2560}>2560 px (QHD)</option>
-            <option value={1600}>1600 px (Balanced)</option>
-            <option value={1080}>1080 px (Mobile/Social)</option>
+            <option value={1600}>1600 px (Seimbang)</option>
+            <option value={1080}>1080 px (Mobile/Sosial)</option>
           </select>
         </div>
 
-        <div className="rounded-lg bg-[#111214] border border-[#2A2E35] p-3 text-xs space-y-1.5">
+        <div className="border-t border-[#2A2E35] pt-3 text-xs space-y-1.5">
           <div className="flex justify-between">
-            <span className="text-[#8E939E]">Total Original</span>
+            <span className="text-[#8E939E]">Total Asli</span>
             <span className="font-mono-tabular text-[#F2F0EB]">{formatBytes(totalOrig)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-[#8E939E]">Total Optimized</span>
+            <span className="text-[#8E939E]">Total Terkompresi</span>
             <span className="font-mono-tabular text-[#F2F0EB]">{formatBytes(totalOpt)}</span>
           </div>
-          <div className="flex justify-between pt-1 border-t border-[#2A2E35]">
-            <span className="text-[#8E939E]">Batch Reduction</span>
+          <div className="flex justify-between pt-1.5 border-t border-[#2A2E35]">
+            <span className="text-[#8E939E]">Penghematan</span>
             <span className="font-mono-tabular font-semibold text-[#2E9E66]">-{savedPct}%</span>
           </div>
         </div>
@@ -344,10 +344,10 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
           type="button"
           disabled={running || items.length === 0}
           onClick={() => void handleDownloadBatchZip()}
-          className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2"
+          className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2 whitespace-nowrap"
         >
           {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Package className="w-4 h-4" />}
-          Export Batch ZIP
+          Ekspor Batch ZIP
         </button>
       </aside>
     </div>

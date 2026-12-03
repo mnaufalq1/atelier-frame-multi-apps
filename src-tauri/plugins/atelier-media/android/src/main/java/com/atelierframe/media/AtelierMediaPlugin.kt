@@ -1,13 +1,21 @@
 package com.atelierframe.media
 
+import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.WebView
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -60,6 +68,20 @@ class SaveExportedFileArgs {
     var sourceUrl: String? = null
 }
 
+@InvokeArg
+class StickerPayloadItem {
+    var base64Webp: String = ""
+    var emojis: List<String> = listOf("😄")
+}
+
+@InvokeArg
+class AddWhatsAppStickerPackArgs {
+    var packName: String = "Atelier Frame Stickers"
+    var publisher: String = "Atelier Frame"
+    var trayBase64Png: String = ""
+    var stickers: List<StickerPayloadItem> = emptyList()
+}
+
 @TauriPlugin
 class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -70,9 +92,80 @@ class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
     @Volatile
     private var initInProgress = false
 
+    companion object {
+        private const val PERFS_NAME = "atelier_frame_native_prefs"
+        private const val KEY_FIRST_PERMISSIONS_PROMPTED = "first_permissions_prompted_v1"
+        private const val REQ_CODE_PERMISSIONS = 4091
+        private const val REQ_CODE_WHATSAPP_STICKER = 4092
+    }
+
     override fun load(webView: WebView) {
         super.load(webView)
         triggerBackgroundInit()
+        requestFirstLaunchPermissionsIfNeeded()
+    }
+
+    private fun requiredPermissionsList(): List<String> {
+        val perms = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.READ_MEDIA_IMAGES)
+            perms.add(Manifest.permission.READ_MEDIA_VIDEO)
+            perms.add(Manifest.permission.READ_MEDIA_AUDIO)
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+                perms.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }
+        return perms
+    }
+
+    private fun isPermissionGranted(perm: String): Boolean {
+        return ContextCompat.checkSelfPermission(activity, perm) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun computePermissionSnapshot(): JSObject {
+        val storageGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val fullVisual = isPermissionGranted(Manifest.permission.READ_MEDIA_IMAGES) ||
+                isPermissionGranted(Manifest.permission.READ_MEDIA_VIDEO)
+            val partialVisual = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                isPermissionGranted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            fullVisual || partialVisual
+        } else {
+            val readOk = isPermissionGranted(Manifest.permission.READ_EXTERNAL_STORAGE)
+            val writeOk = Build.VERSION.SDK_INT > Build.VERSION_CODES.P ||
+                isPermissionGranted(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            readOk && writeOk
+        }
+
+        val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            isPermissionGranted(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            true
+        }
+
+        val missing = requiredPermissionsList().filter { !isPermissionGranted(it) }
+        return JSObject().apply {
+            put("storageGranted", storageGranted)
+            put("notificationsGranted", notificationsGranted)
+            put("allGranted", storageGranted && notificationsGranted)
+            put("missingCount", missing.size)
+            put("isAndroid", true)
+        }
+    }
+
+    private fun requestFirstLaunchPermissionsIfNeeded() {
+        val prefs = activity.getSharedPreferences(PERFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_FIRST_PERMISSIONS_PROMPTED, false)) {
+            return
+        }
+        val missing = requiredPermissionsList().filter { !isPermissionGranted(it) }
+        prefs.edit().putBoolean(KEY_FIRST_PERMISSIONS_PROMPTED, true).apply()
+        if (missing.isEmpty()) return
+        activity.runOnUiThread {
+            ActivityCompat.requestPermissions(activity, missing.toTypedArray(), REQ_CODE_PERMISSIONS)
+        }
     }
 
     private fun triggerBackgroundInit() {
@@ -203,6 +296,7 @@ class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
                 val formats = json.optJSONArray("formats")
                 val heights = sortedSetOf(compareByDescending<Int> { it })
                 var previewUrl = args.url
+                var h264PreviewUrl: String? = null
 
                 if (formats != null) {
                     for (i in 0 until formats.length()) {
@@ -216,8 +310,15 @@ class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
                         }
                         if (fUrl.isNotEmpty() && vc != "none" && ac != "none") {
                             previewUrl = fUrl
+                            val vcLow = vc.lowercase()
+                            if (!vcLow.contains("hev") && !vcLow.contains("265") && !vcLow.contains("bytevc")) {
+                                h264PreviewUrl = fUrl
+                            }
                         }
                     }
+                }
+                if (h264PreviewUrl != null) {
+                    previewUrl = h264PreviewUrl!!
                 }
 
                 val streams = JSArray()
@@ -626,6 +727,120 @@ class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
                 invoke.reject(e.message ?: "Gagal menyimpan berkas ke perangkat.")
             } finally {
                 tempFile.delete()
+            }
+        }
+    }
+
+    @Command
+    fun checkAppPermissions(invoke: Invoke) {
+        invoke.resolve(computePermissionSnapshot())
+    }
+
+    @Command
+    fun requestAppPermissions(invoke: Invoke) {
+        val missing = requiredPermissionsList().filter { !isPermissionGranted(it) }
+        val prefs = activity.getSharedPreferences(PERFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_FIRST_PERMISSIONS_PROMPTED, true).apply()
+        if (missing.isNotEmpty()) {
+            activity.runOnUiThread {
+                ActivityCompat.requestPermissions(activity, missing.toTypedArray(), REQ_CODE_PERMISSIONS)
+            }
+        }
+        invoke.resolve(computePermissionSnapshot())
+    }
+
+    @Command
+    fun addWhatsAppStickerPack(invoke: Invoke) {
+        val args = invoke.parseArgs(AddWhatsAppStickerPackArgs::class.java)
+        scope.launch {
+            try {
+                if (args.stickers.isEmpty()) {
+                    throw IllegalArgumentException("Minimal 1 stiker harus dibuat sebelum dikirim ke WhatsApp.")
+                }
+
+                val decodedStickers = args.stickers.map { item ->
+                    val clean = item.base64Webp.substringAfter("base64,", item.base64Webp).trim()
+                    val bytes = Base64.decode(clean, Base64.DEFAULT)
+                    if (bytes.isEmpty()) {
+                        throw IllegalStateException("Data stiker WebP kosong.")
+                    }
+                    Pair(bytes, item.emojis.ifEmpty { listOf("😄") })
+                }.toMutableList()
+
+                // WhatsApp strictly enforces 3..30 stickers per pack; pad if < 3
+                var padIdx = 0
+                while (decodedStickers.size < 3) {
+                    decodedStickers.add(decodedStickers[padIdx % decodedStickers.size])
+                    padIdx++
+                }
+                val finalStickers = decodedStickers.take(30)
+
+                val cleanTray = args.trayBase64Png.substringAfter("base64,", args.trayBase64Png).trim()
+                val trayBytes = if (cleanTray.isNotEmpty()) {
+                    Base64.decode(cleanTray, Base64.DEFAULT)
+                } else {
+                    finalStickers.first().first
+                }
+
+                val packId = "atelier_pack_${System.currentTimeMillis()}"
+                val packName = args.packName.trim().ifEmpty { "Atelier Frame Stickers" }
+                val publisher = args.publisher.trim().ifEmpty { "Atelier Frame" }
+
+                val stored = WhatsAppStickerStore.savePack(
+                    context = activity.applicationContext,
+                    identifier = packId,
+                    name = packName,
+                    publisher = publisher,
+                    trayBytes = trayBytes,
+                    stickers = finalStickers
+                )
+
+                val authority = "${activity.packageName}.stickercontentprovider"
+                runCatching {
+                    activity.contentResolver.notifyChange(
+                        Uri.parse("content://$authority/metadata"),
+                        null
+                    )
+                }
+
+                val intent = Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK").apply {
+                    putExtra("sticker_pack_id", stored.identifier)
+                    putExtra("sticker_pack_authority", authority)
+                    putExtra("sticker_pack_name", stored.name)
+                }
+
+                val pm = activity.packageManager
+                val handlers = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                if (handlers.isEmpty()) {
+                    throw ActivityNotFoundException(
+                        "Aplikasi WhatsApp tidak ditemukan di perangkat ini. Anda tetap dapat menyimpan file WebP."
+                    )
+                }
+
+                if (handlers.size == 1) {
+                    intent.setPackage(handlers[0].activityInfo.packageName)
+                }
+
+                activity.runOnUiThread {
+                    if (handlers.size == 1) {
+                        activity.startActivityForResult(intent, REQ_CODE_WHATSAPP_STICKER)
+                    } else {
+                        activity.startActivityForResult(
+                            Intent.createChooser(intent, "Tambah Stiker ke WhatsApp"),
+                            REQ_CODE_WHATSAPP_STICKER
+                        )
+                    }
+                }
+
+                val ret = JSObject().apply {
+                    put("launched", true)
+                    put("packId", stored.identifier)
+                    put("packName", stored.name)
+                    put("stickerCount", stored.stickers.size)
+                }
+                invoke.resolve(ret)
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "Gagal mengirim paket stiker ke WhatsApp.")
             }
         }
     }

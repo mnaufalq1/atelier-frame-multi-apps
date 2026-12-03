@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Download, Sparkles, Loader2, RefreshCw, ArrowRight } from "lucide-react";
+import { Download, Wand2, Loader2, RefreshCw, ArrowRight } from "lucide-react";
 import { MediaDropPrompt } from "../MediaDropPrompt";
 import { SplitCompareCanvas } from "../SplitCompareCanvas";
 import { renderPhotoHdPreview } from "../../services/imageEngine";
@@ -55,7 +55,7 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
           setOutDims({ w: res.width, h: res.height, bytes: res.estimatedBytes });
         })
         .catch((err) => {
-          if (!cancelled) setError(err instanceof Error ? err.message : "Preview render failed.");
+          if (!cancelled) setError(err instanceof Error ? err.message : "Gagal merender pratinjau.");
         })
         .finally(() => {
           if (!cancelled) setRendering(false);
@@ -72,8 +72,8 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
     return (
       <MediaDropPrompt
         mode="image"
-        title="Photo HD & AI Upscaler"
-        description="Upscale portraits, product shots, or compressed photos 2x–4x with crisp edge sharpening, denoise, and optional Gemini AI restoration."
+        title="Foto HD & Peningkat Resolusi"
+        description="Perbesar potret, foto produk, atau gambar buram hingga 2x–4x dengan penajam tepi, pengurang noise, dan restorasi AI Gemini."
         onMediaLoaded={onMediaChange}
       />
     );
@@ -97,7 +97,7 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
         bytes: Math.round((res.imageDataUrl.length * 3) / 4),
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "AI HD restore failed.");
+      setError(err instanceof Error ? err.message : "Restorasi AI HD gagal.");
     } finally {
       setAiLoading(false);
     }
@@ -140,32 +140,32 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
         <SplitCompareCanvas
           beforeSrc={media.dataUrl}
           afterSrc={aiUrl || previewUrl}
-          beforeLabel={`Original (${media.width ?? "?"}×${media.height ?? "?"})`}
-          afterLabel={aiUrl ? "AI HD Restored" : `${scale}x Crisp Preview`}
-          footerMeta={`Predicted: ${outDims.w}×${outDims.h} px · PNG · ~${formatBytes(outDims.bytes)}`}
+          beforeLabel={`Asli (${media.width ?? "?"}×${media.height ?? "?"})`}
+          afterLabel={aiUrl ? "Restorasi AI HD" : `Pratinjau ${scale}x`}
+          footerMeta={`Perkiraan: ${outDims.w}×${outDims.h} px · PNG · ~${formatBytes(outDims.bytes)}`}
         />
       </div>
 
       {/* Inspector Rail */}
       <aside className="w-full lg:w-[320px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#2A2E35] bg-[#181A1E] p-4 space-y-5 overflow-y-auto">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="font-display text-base font-semibold text-[#F2F0EB]">Photo HD Controls</h2>
-            <p className="text-xs text-[#8E939E] truncate max-w-[180px]">{media.name}</p>
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="font-display text-base font-semibold text-[#F2F0EB]">Kontrol Foto HD</h2>
+            <p className="text-xs text-[#8E939E] truncate">{media.name}</p>
           </div>
           <button
             type="button"
             onClick={() => onMediaChange(null)}
-            className="min-h-[36px] px-2.5 rounded-md border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1"
+            className="min-h-[40px] px-3 rounded-md border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            <RefreshCw className="w-3 h-3" />
-            Replace
+            <RefreshCw className="w-3.5 h-3.5" />
+            Ganti
           </button>
         </div>
 
         {/* Scale Selector */}
         <div className="space-y-2">
-          <div className="text-xs font-medium text-[#F2F0EB]">Upscale Factor</div>
+          <div className="text-xs font-medium text-[#F2F0EB]">Faktor Pembesaran</div>
           <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-[#111214] border border-[#2A2E35]">
             {([1, 2, 4] as const).map((s) => (
               <button
@@ -175,7 +175,7 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
                   setAiUrl(null);
                   setScale(s);
                 }}
-                className={`min-h-[38px] rounded-md text-xs font-semibold font-mono-tabular transition-colors ${
+                className={`min-h-[40px] rounded-md text-xs font-semibold font-mono-tabular transition-colors ${
                   scale === s && !aiUrl ? "bg-[#E85D2A] text-[#111214]" : "text-[#8E939E] hover:text-[#F2F0EB]"
                 }`}
               >
@@ -189,7 +189,7 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
         <div className="space-y-3.5">
           <div>
             <div className="flex justify-between text-xs mb-1">
-              <span className="text-[#8E939E]">Edge Sharpness</span>
+              <span className="text-[#8E939E]">Ketajaman Tepi</span>
               <span className="font-mono-tabular text-[#F2F0EB]">{sharpness}%</span>
             </div>
             <input
@@ -207,7 +207,7 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
 
           <div>
             <div className="flex justify-between text-xs mb-1">
-              <span className="text-[#8E939E]">Artifact Denoise</span>
+              <span className="text-[#8E939E]">Pengurang Noise</span>
               <span className="font-mono-tabular text-[#F2F0EB]">{denoise}%</span>
             </div>
             <input
@@ -225,7 +225,7 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
 
           <div>
             <div className="flex justify-between text-xs mb-1">
-              <span className="text-[#8E939E]">Micro-Contrast Clarity</span>
+              <span className="text-[#8E939E]">Kejelasan Detail</span>
               <span className="font-mono-tabular text-[#F2F0EB]">{clarity}%</span>
             </div>
             <input
@@ -246,8 +246,8 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
         <div className="pt-3 border-t border-[#2A2E35] space-y-2.5">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#F2F0EB] flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-[#E85D2A]" />
-              Gemini AI Detail Restore
+              <Wand2 className="w-3.5 h-3.5 text-[#E85D2A]" />
+              Restorasi Detail AI Gemini
             </span>
             <select
               value={aiSize}
@@ -263,17 +263,17 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
             type="button"
             disabled={aiLoading}
             onClick={() => void handleAiRestore()}
-            className="w-full min-h-[44px] rounded-lg border border-[#E85D2A]/60 bg-[#E85D2A]/10 hover:bg-[#E85D2A]/20 text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-2 transition-colors"
+            className="w-full min-h-[44px] rounded-lg border border-[#E85D2A]/60 bg-[#E85D2A]/10 hover:bg-[#E85D2A]/20 text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-2 whitespace-nowrap transition-colors"
           >
             {aiLoading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin text-[#E85D2A]" />
-                Restoring Details...
+                Memulihkan Detail...
               </>
             ) : (
               <>
-                <Sparkles className="w-3.5 h-3.5 text-[#E85D2A]" />
-                Preview AI HD Restoration
+                <Wand2 className="w-3.5 h-3.5 text-[#E85D2A]" />
+                Pratinjau Restorasi AI HD
               </>
             )}
           </button>
@@ -281,9 +281,9 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
             <button
               type="button"
               onClick={() => setAiUrl(null)}
-              className="w-full text-xs text-[#8E939E] hover:text-[#F2F0EB] underline"
+              className="w-full min-h-[36px] text-xs text-[#8E939E] hover:text-[#F2F0EB] underline"
             >
-              Revert to Local Crisp Engine
+              Kembali ke Mesin Lokal
             </button>
           )}
         </div>
@@ -292,22 +292,22 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
 
         {/* Cross-tool handoff */}
         <div className="pt-3 border-t border-[#2A2E35] space-y-2">
-          <div className="text-[11px] text-[#8E939E]">Send Preview To</div>
+          <div className="text-[11px] text-[#8E939E]">Kirim Hasil Ke</div>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => handleHandoff("bg-eraser")}
-              className="min-h-[38px] px-2.5 rounded-lg bg-[#111214] border border-[#2A2E35] hover:border-[#3D434E] text-xs text-[#F2F0EB] flex items-center justify-between"
+              className="min-h-[42px] px-2.5 rounded-lg bg-[#111214] border border-[#2A2E35] hover:border-[#3D434E] text-xs text-[#F2F0EB] flex items-center justify-between whitespace-nowrap"
             >
-              <span>BG Eraser</span>
+              <span>Hapus Latar</span>
               <ArrowRight className="w-3 h-3 text-[#8E939E]" />
             </button>
             <button
               type="button"
               onClick={() => handleHandoff("photo-studio")}
-              className="min-h-[38px] px-2.5 rounded-lg bg-[#111214] border border-[#2A2E35] hover:border-[#3D434E] text-xs text-[#F2F0EB] flex items-center justify-between"
+              className="min-h-[42px] px-2.5 rounded-lg bg-[#111214] border border-[#2A2E35] hover:border-[#3D434E] text-xs text-[#F2F0EB] flex items-center justify-between whitespace-nowrap"
             >
-              <span>Photo Studio</span>
+              <span>Studio Foto</span>
               <ArrowRight className="w-3 h-3 text-[#8E939E]" />
             </button>
           </div>
@@ -317,10 +317,10 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
           type="button"
           disabled={rendering || !previewUrl}
           onClick={() => void handleExport()}
-          className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
+          className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2 whitespace-nowrap transition-colors"
         >
           {rendering ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-          Export HD PNG
+          Ekspor PNG HD
         </button>
       </aside>
     </div>
