@@ -58,6 +58,7 @@ interface StudioShellProps {
   activeTool: ToolId;
   onSelectTool: (tool: ToolId) => void;
   onBack?: () => void;
+  pageTitleOverride?: string;
   mobileToolsOpen?: boolean;
   onMobileToolsOpenChange?: (open: boolean) => void;
   activeQueueCount: number;
@@ -72,6 +73,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
   activeTool,
   onSelectTool,
   onBack,
+  pageTitleOverride,
   mobileToolsOpen: controlledMobileToolsOpen,
   onMobileToolsOpenChange,
   activeQueueCount,
@@ -102,7 +104,8 @@ export const StudioShell: React.FC<StudioShellProps> = ({
 
   const activeMeta = STUDIO_TOOLS.find((t) => t.id === activeTool);
   const currentTitle =
-    activeTool === "dashboard"
+    pageTitleOverride ||
+    (activeTool === "dashboard"
       ? "Atelier Frame"
       : activeTool === "queue"
         ? "Antrean"
@@ -110,7 +113,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
           ? "Riwayat"
           : activeTool === "settings"
             ? "Pengaturan"
-            : activeMeta?.name || "Studio";
+            : activeMeta?.name || "Studio");
 
   const categories: Array<{ id: ToolCategory; label: string }> = [
     { id: "video", label: "Video & Media" },
@@ -346,7 +349,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
               }`}
             >
               <Settings className={`w-4 h-4 ${activeTool === "settings" ? "text-[#E85D2A]" : ""}`} />
-              <span>Pengaturan &amp; Perangkat</span>
+              <span>Pengaturan</span>
             </button>
             <div className="px-3 pt-1 text-[11px] text-[#8E939E] truncate">{runtimeLabel}</div>
           </div>

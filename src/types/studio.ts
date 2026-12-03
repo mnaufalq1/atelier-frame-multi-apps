@@ -16,6 +16,8 @@ export type ToolId =
 
 export type ToolCategory = "photo" | "video" | "docs";
 
+export type SettingsSectionId = "system" | "ai" | "export" | "about";
+
 export type SocialPlatform =
   | "auto"
   | "youtube"

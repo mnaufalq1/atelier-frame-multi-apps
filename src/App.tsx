@@ -26,7 +26,14 @@ import {
   subscribeQueueTasks,
   subscribeSaveToast,
 } from "./services/runtimeBridge";
-import { ExportJob, QueueTaskItem, SaveToastState, ToolId, WorkspaceMedia } from "./types/studio";
+import { ExportJob, QueueTaskItem, SaveToastState, SettingsSectionId, ToolId, WorkspaceMedia } from "./types/studio";
+
+const SETTINGS_SECTION_TITLES: Record<SettingsSectionId, string> = {
+  system: "Sistem & Perangkat",
+  ai: "AI & Server Pendamping",
+  export: "Preferensi Ekspor",
+  about: "Tentang Aplikasi",
+};
 
 const INTRO_SEEN_KEY = "atelier_frame_intro_seen_v2";
 
@@ -52,6 +59,7 @@ export default function App() {
   const [runtimeReady, setRuntimeReady] = useState(false);
   const [splashVisible, setSplashVisible] = useState<boolean>(() => shouldShowInitialSplash());
   const [exitToastVisible, setExitToastVisible] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(null);
 
   const toolHistoryRef = useRef<ToolId[]>(["dashboard"]);
   const lastHomeBackAtRef = useRef<number>(0);
@@ -149,7 +157,14 @@ export default function App() {
       dismissExitToast();
       setMobileToolsOpen(false);
 
+      if (tool === "settings" && activeTool === "settings") {
+        setSettingsSection(null);
+        return;
+      }
+
       if (tool === activeTool) return;
+
+      setSettingsSection(null);
 
       if (tool === "dashboard") {
         toolHistoryRef.current = ["dashboard"];
@@ -173,11 +188,32 @@ export default function App() {
     [activeTool, dismissExitToast]
   );
 
-  // Step-by-step back navigation: Mobile Studios Sheet -> Visited Pages (incl. Queue & Riwayat) -> Double-Back Exit at Home
+  const navigateToSettingsSection = useCallback(
+    (section: SettingsSectionId | null) => {
+      dismissExitToast();
+      setSettingsSection(section);
+      if (section !== null && !isTauriRuntime() && typeof window !== "undefined") {
+        try {
+          window.history.pushState({ atelierTool: "settings", settingsSection: section }, "");
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [dismissExitToast]
+  );
+
+  // Step-by-step back navigation: Mobile Studios Sheet -> Settings Sub-page -> Visited Pages -> Double-Back Exit at Home
   const handleBackNavigation = useCallback(
     (allowExitAtHome: boolean) => {
       if (mobileToolsOpen) {
         setMobileToolsOpen(false);
+        return;
+      }
+
+      if (activeTool === "settings" && settingsSection !== null) {
+        dismissExitToast();
+        setSettingsSection(null);
         return;
       }
 
@@ -210,7 +246,7 @@ export default function App() {
         triggerExitPrompt();
       }
     },
-    [activeTool, dismissExitToast, exitNativeApp, exitToastVisible, mobileToolsOpen, triggerExitPrompt]
+    [activeTool, dismissExitToast, exitNativeApp, exitToastVisible, mobileToolsOpen, settingsSection, triggerExitPrompt]
   );
 
   const handleBackRef = useRef(handleBackNavigation);
@@ -398,9 +434,17 @@ export default function App() {
           />
         );
       case "settings":
-        return <SettingsView />;
+        return (
+          <SettingsView
+            activeSection={settingsSection}
+            onSelectSection={navigateToSettingsSection}
+          />
+        );
     }
   };
+
+  const pageTitleOverride =
+    activeTool === "settings" && settingsSection ? SETTINGS_SECTION_TITLES[settingsSection] : undefined;
 
   return (
     <>
@@ -408,6 +452,7 @@ export default function App() {
         activeTool={activeTool}
         onSelectTool={navigateToTool}
         onBack={() => handleBackNavigation(false)}
+        pageTitleOverride={pageTitleOverride}
         mobileToolsOpen={mobileToolsOpen}
         onMobileToolsOpenChange={setMobileToolsOpen}
         activeQueueCount={activeQueueCount}
