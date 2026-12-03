@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AlertTriangle, CheckCircle2, Loader2, X } from "lucide-react";
 import { StudioShell } from "./components/StudioShell";
 import { HomeDashboard } from "./components/HomeDashboard";
-import { ExportQueueDrawer } from "./components/ExportQueueDrawer";
+import { QueueView } from "./components/QueueView";
+import { HistoryView } from "./components/HistoryView";
 import { OpeningSplash } from "./components/OpeningSplash";
 import { SettingsView } from "./components/SettingsView";
 import { PhotoHdStudio } from "./components/studios/PhotoHdStudio";
@@ -21,8 +23,10 @@ import {
   isTauriRuntime,
   loadExportHistory,
   saveExportJob,
+  subscribeQueueTasks,
+  subscribeSaveToast,
 } from "./services/runtimeBridge";
-import { ExportJob, ToolId, WorkspaceMedia } from "./types/studio";
+import { ExportJob, QueueTaskItem, SaveToastState, ToolId, WorkspaceMedia } from "./types/studio";
 
 const INTRO_SEEN_KEY = "atelier_frame_intro_seen_v2";
 
@@ -41,7 +45,8 @@ export default function App() {
   const [activeVideoMedia, setActiveVideoMedia] = useState<WorkspaceMedia | null>(null);
   const [activeDocMedia, setActiveDocMedia] = useState<WorkspaceMedia | null>(null);
   const [exportHistory, setExportHistory] = useState<ExportJob[]>(() => loadExportHistory());
-  const [queueOpen, setQueueOpen] = useState(false);
+  const [queueTasks, setQueueTasks] = useState<QueueTaskItem[]>([]);
+  const [saveToast, setSaveToast] = useState<SaveToastState | null>(null);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [runtimeLabel, setRuntimeLabel] = useState("Desktop & Mobile Studio");
   const [runtimeReady, setRuntimeReady] = useState(false);
@@ -51,11 +56,33 @@ export default function App() {
   const toolHistoryRef = useRef<ToolId[]>(["dashboard"]);
   const lastHomeBackAtRef = useRef<number>(0);
   const exitToastTimerRef = useRef<number | null>(null);
+  const saveToastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     void getRuntimeInfo()
       .then((info) => setRuntimeLabel(info.platformLabel))
       .finally(() => setRuntimeReady(true));
+  }, []);
+
+  useEffect(() => {
+    const unsubQueue = subscribeQueueTasks(setQueueTasks);
+    const unsubSave = subscribeSaveToast((nextToast) => {
+      setSaveToast(nextToast);
+      if (saveToastTimerRef.current !== null) {
+        window.clearTimeout(saveToastTimerRef.current);
+        saveToastTimerRef.current = null;
+      }
+      if (nextToast && nextToast.status !== "saving") {
+        saveToastTimerRef.current = window.setTimeout(() => {
+          setSaveToast(null);
+          saveToastTimerRef.current = null;
+        }, 4000);
+      }
+    });
+    return () => {
+      unsubQueue();
+      unsubSave();
+    };
   }, []);
 
   // Mark intro splash seen immediately once shown so repeat launches open straight into Home
@@ -73,6 +100,9 @@ export default function App() {
     return () => {
       if (exitToastTimerRef.current !== null) {
         window.clearTimeout(exitToastTimerRef.current);
+      }
+      if (saveToastTimerRef.current !== null) {
+        window.clearTimeout(saveToastTimerRef.current);
       }
     };
   }, []);
@@ -143,13 +173,9 @@ export default function App() {
     [activeTool, dismissExitToast]
   );
 
-  // Step-by-step back navigation: Queue Drawer -> Mobile Studios Sheet -> Visited Studios -> Double-Back Exit at Home
+  // Step-by-step back navigation: Mobile Studios Sheet -> Visited Pages (incl. Queue & Riwayat) -> Double-Back Exit at Home
   const handleBackNavigation = useCallback(
     (allowExitAtHome: boolean) => {
-      if (queueOpen) {
-        setQueueOpen(false);
-        return;
-      }
       if (mobileToolsOpen) {
         setMobileToolsOpen(false);
         return;
@@ -184,7 +210,7 @@ export default function App() {
         triggerExitPrompt();
       }
     },
-    [activeTool, dismissExitToast, exitNativeApp, exitToastVisible, mobileToolsOpen, queueOpen, triggerExitPrompt]
+    [activeTool, dismissExitToast, exitNativeApp, exitToastVisible, mobileToolsOpen, triggerExitPrompt]
   );
 
   const handleBackRef = useRef(handleBackNavigation);
@@ -233,9 +259,8 @@ export default function App() {
 
     const onPopState = () => {
       const atHomeWithNoModals =
-        !queueOpen && !mobileToolsOpen && toolHistoryRef.current.length <= 1 && activeTool === "dashboard";
+        !mobileToolsOpen && toolHistoryRef.current.length <= 1 && activeTool === "dashboard";
       if (atHomeWithNoModals) {
-        // Keep user inside Home on first browser back press and show prompt
         try {
           window.history.pushState({ atelierTool: "dashboard" }, "");
         } catch {
@@ -247,7 +272,7 @@ export default function App() {
 
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [activeTool, mobileToolsOpen, queueOpen]);
+  }, [activeTool, mobileToolsOpen]);
 
   const handleLaunchTool = (tool: ToolId, media?: WorkspaceMedia) => {
     if (media) {
@@ -269,6 +294,8 @@ export default function App() {
     const next = saveExportJob(job);
     setExportHistory(next);
   };
+
+  const activeQueueCount = queueTasks.filter((t) => t.status === "running" || t.status === "queued").length;
 
   const renderWorkspace = () => {
     switch (activeTool) {
@@ -350,6 +377,26 @@ export default function App() {
         return <PdfMakerStudio initialMedia={activeDocMedia} onExportComplete={handleExportComplete} />;
       case "file-optimizer":
         return <FileOptimizerStudio initialMedia={activeDocMedia} onExportComplete={handleExportComplete} />;
+      case "queue":
+        return (
+          <QueueView
+            tasks={queueTasks}
+            onLaunchTool={(tool) => navigateToTool(tool)}
+            onOpenHistory={() => navigateToTool("history")}
+          />
+        );
+      case "history":
+        return (
+          <HistoryView
+            jobs={exportHistory}
+            onClear={() => {
+              clearExportHistory();
+              setExportHistory([]);
+            }}
+            onLaunchTool={(tool) => navigateToTool(tool)}
+            onOpenQueue={() => navigateToTool("queue")}
+          />
+        );
       case "settings":
         return <SettingsView />;
     }
@@ -363,8 +410,8 @@ export default function App() {
         onBack={() => handleBackNavigation(false)}
         mobileToolsOpen={mobileToolsOpen}
         onMobileToolsOpenChange={setMobileToolsOpen}
-        queueCount={exportHistory.length}
-        onOpenQueue={() => setQueueOpen(true)}
+        activeQueueCount={activeQueueCount}
+        historyCount={exportHistory.length}
         runtimeLabel={runtimeLabel}
       >
         <AnimatePresence mode="wait" initial={false}>
@@ -384,15 +431,51 @@ export default function App() {
         </AnimatePresence>
       </StudioShell>
 
-      <ExportQueueDrawer
-        open={queueOpen}
-        onClose={() => setQueueOpen(false)}
-        jobs={exportHistory}
-        onClear={() => {
-          clearExportHistory();
-          setExportHistory([]);
-        }}
-      />
+      {/* Global Auto-Save Status Toast Banner (Mobile & Desktop) */}
+      <AnimatePresence>
+        {saveToast && (
+          <motion.div
+            key={saveToast.id}
+            role="status"
+            aria-live="polite"
+            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.96 }}
+            transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className={`fixed left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] max-w-md rounded-xl border bg-[#202328]/95 backdrop-blur-md px-3.5 py-2.5 shadow-2xl flex items-center justify-between gap-2.5 bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-6 ${
+              saveToast.status === "error"
+                ? "border-[#DC3E3E]/60"
+                : saveToast.status === "saved"
+                  ? "border-[#2E9E66]/60"
+                  : "border-[#E85D2A]/50"
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              {saveToast.status === "saving" ? (
+                <Loader2 className="w-4 h-4 text-[#E85D2A] animate-spin shrink-0" />
+              ) : saveToast.status === "saved" ? (
+                <CheckCircle2 className="w-4 h-4 text-[#2E9E66] shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-[#DC3E3E] shrink-0" />
+              )}
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[#F2F0EB] truncate">{saveToast.message}</div>
+                {saveToast.status === "saved" && (
+                  <div className="text-[11px] text-[#8E939E] truncate">{saveToast.fileName}</div>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSaveToast(null)}
+              aria-label="Tutup notifikasi"
+              className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-md text-[#8E939E] hover:text-[#F2F0EB] shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Double-back exit confirmation popup toast on Home */}
       <AnimatePresence>

@@ -3,6 +3,7 @@ import express, { type Request, type Response } from "express";
 import { createServer as createViteServer } from "vite";
 import path from "path";
 import fs from "fs";
+import os from "os";
 import { spawn } from "child_process";
 import { fileURLToPath } from "url";
 import { GoogleGenAI, Type } from "@google/genai";
@@ -519,6 +520,88 @@ async function startServer() {
     } catch (err) {
       if (!res.headersSent) {
         res.status(502).json({ error: err instanceof Error ? err.message : "Download failed." });
+      }
+    }
+  });
+
+  app.post("/api/media/transcode", async (req: Request, res: Response) => {
+    const base64Data = typeof req.body?.base64Data === "string" ? req.body.base64Data : "";
+    const targetFormat = req.body?.targetFormat === "webm" ? "webm" : "mp4";
+    const bitrateKbps = Math.min(8000, Math.max(500, Number(req.body?.bitrateKbps) || 2500));
+
+    if (!base64Data.trim()) {
+      res.status(400).json({ error: "Missing video payload." });
+      return;
+    }
+
+    const cleanB64 = base64Data.includes("base64,") ? base64Data.split("base64,").pop() || "" : base64Data;
+    const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const inPath = path.join(os.tmpdir(), `atelier_in_${stamp}.webm`);
+    const outPath = path.join(os.tmpdir(), `atelier_out_${stamp}.${targetFormat}`);
+
+    try {
+      fs.writeFileSync(inPath, Buffer.from(cleanB64, "base64"));
+      const args =
+        targetFormat === "mp4"
+          ? [
+              "-y",
+              "-i",
+              inPath,
+              "-c:v",
+              "libx264",
+              "-preset",
+              "veryfast",
+              "-pix_fmt",
+              "yuv420p",
+              "-b:v",
+              `${bitrateKbps}k`,
+              "-c:a",
+              "aac",
+              "-b:a",
+              "192k",
+              "-movflags",
+              "+faststart",
+              outPath,
+            ]
+          : ["-y", "-i", inPath, "-b:v", `${bitrateKbps}k`, outPath];
+
+      await new Promise<void>((resolve, reject) => {
+        const ff = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
+        let errText = "";
+        ff.stderr.on("data", (chunk: Buffer) => {
+          errText += chunk.toString();
+        });
+        ff.on("error", (e) => reject(new Error(`FFmpeg unavailable on server: ${e.message}`)));
+        ff.on("close", (code) => {
+          if (code === 0 && fs.existsSync(outPath)) {
+            resolve();
+          } else {
+            reject(new Error(errText.slice(-300) || `FFmpeg exited with code ${code}`));
+          }
+        });
+      });
+
+      const outBuf = fs.readFileSync(outPath);
+      const mimeType = targetFormat === "mp4" ? "video/mp4" : "video/webm";
+      res.json({
+        dataUrl: `data:${mimeType};base64,${outBuf.toString("base64")}`,
+        mimeType,
+        fileSizeBytes: outBuf.length,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Server video transcode failed.",
+      });
+    } finally {
+      try {
+        if (fs.existsSync(inPath)) fs.unlinkSync(inPath);
+      } catch {
+        // ignore cleanup error
+      }
+      try {
+        if (fs.existsSync(outPath)) fs.unlinkSync(outPath);
+      } catch {
+        // ignore cleanup error
       }
     }
   });

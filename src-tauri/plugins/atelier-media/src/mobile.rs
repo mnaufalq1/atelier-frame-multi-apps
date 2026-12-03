@@ -55,4 +55,14 @@ impl<R: Runtime> AtelierMedia<R> {
             .run_mobile_plugin("updateExtractor", ())
             .map_err(Into::into)
     }
+
+    pub fn save_exported_file(
+        &self,
+        payload: SaveExportedFileRequest,
+    ) -> crate::Result<SaveExportedFileResponse> {
+        self.0
+            .run_mobile_plugin("saveExportedFile", payload)
+            .map_err(Into::into)
+    }
 }
+

@@ -2,6 +2,14 @@ import { StudioToolMeta, WorkspaceMedia } from "../types/studio";
 
 export const STUDIO_TOOLS: StudioToolMeta[] = [
   {
+    id: "video-downloader",
+    name: "Social & Pinterest Downloader",
+    shortDesc: "Download YouTube, TikTok, IG, Facebook & Pinterest videos",
+    category: "video",
+    accepts: "url",
+    supportsPreview: true,
+  },
+  {
     id: "photo-hd",
     name: "Photo HD",
     shortDesc: "2x / 4x upscaling, de-noise & AI detail restore",
@@ -52,17 +60,9 @@ export const STUDIO_TOOLS: StudioToolMeta[] = [
   {
     id: "video-convert",
     name: "Video Converter",
-    shortDesc: "Convert to WebM, MP4, animated GIF or WAV audio",
+    shortDesc: "Convert to MP4, WebM, animated GIF or WAV audio",
     category: "video",
     accepts: "video/*",
-    supportsPreview: true,
-  },
-  {
-    id: "video-downloader",
-    name: "Social & Pinterest Downloader",
-    shortDesc: "Download YouTube, TikTok, IG, Facebook & Pinterest videos",
-    category: "video",
-    accepts: "url",
     supportsPreview: true,
   },
   {

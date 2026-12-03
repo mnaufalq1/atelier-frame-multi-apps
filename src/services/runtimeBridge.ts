@@ -4,6 +4,8 @@ import {
   InspectedVideoInfo,
   InspectedVideoStream,
   MediaDownloadJobStatus,
+  QueueTaskItem,
+  SaveToastState,
   SocialPlatform,
   StudioSettings,
   WorkspaceMedia,
@@ -627,13 +629,324 @@ export function getMediaProxyUrl(stream: InspectedVideoStream, filename: string,
   return buildApiUrl(`/api/media/proxy-download?${params.toString()}`);
 }
 
-export function triggerFileDownload(dataUrlOrBlobUrl: string, fileName: string): void {
-  const a = document.createElement("a");
-  a.href = dataUrlOrBlobUrl;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
+// --- Live Queue Task Store & Global Save Toast Event Bus ---
+let queueTasksState: QueueTaskItem[] = [];
+const queueListeners = new Set<(tasks: QueueTaskItem[]) => void>();
+const saveToastListeners = new Set<(toast: SaveToastState | null) => void>();
+
+export function getQueueTasks(): QueueTaskItem[] {
+  return queueTasksState;
+}
+
+export function subscribeQueueTasks(listener: (tasks: QueueTaskItem[]) => void): () => void {
+  queueListeners.add(listener);
+  listener(queueTasksState);
+  return () => {
+    queueListeners.delete(listener);
+  };
+}
+
+export function upsertQueueTask(task: QueueTaskItem): void {
+  const idx = queueTasksState.findIndex((t) => t.id === task.id);
+  if (idx >= 0) {
+    queueTasksState = queueTasksState.map((t, i) => (i === idx ? task : t));
+  } else {
+    queueTasksState = [task, ...queueTasksState].slice(0, 25);
+  }
+  queueListeners.forEach((fn) => fn(queueTasksState));
+}
+
+export function clearCompletedQueueTasks(): void {
+  queueTasksState = queueTasksState.filter((t) => t.status === "running" || t.status === "queued");
+  queueListeners.forEach((fn) => fn(queueTasksState));
+}
+
+export function subscribeSaveToast(listener: (toast: SaveToastState | null) => void): () => void {
+  saveToastListeners.add(listener);
+  return () => {
+    saveToastListeners.delete(listener);
+  };
+}
+
+export function emitSaveToast(toast: SaveToastState | null): void {
+  saveToastListeners.forEach((fn) => fn(toast));
+}
+
+function guessMimeType(fileName: string, dataUrlOrUrl?: string): string {
+  if (dataUrlOrUrl && dataUrlOrUrl.startsWith("data:")) {
+    const match = /^data:([^;,]+)/i.exec(dataUrlOrUrl);
+    if (match?.[1]) return match[1];
+  }
+  const ext = fileName.split(".").pop()?.toLowerCase() || "";
+  switch (ext) {
+    case "png":
+      return "image/png";
+    case "jpg":
+    case "jpeg":
+      return "image/jpeg";
+    case "webp":
+      return "image/webp";
+    case "gif":
+      return "image/gif";
+    case "bmp":
+      return "image/bmp";
+    case "ico":
+      return "image/x-icon";
+    case "mp4":
+      return "video/mp4";
+    case "webm":
+      return "video/webm";
+    case "mov":
+      return "video/quicktime";
+    case "mp3":
+      return "audio/mpeg";
+    case "wav":
+      return "audio/wav";
+    case "pdf":
+      return "application/pdf";
+    case "zip":
+      return "application/zip";
+    default:
+      return "application/octet-stream";
+  }
+}
+
+function defaultDestinationLabel(fileName: string, mimeType: string): string {
+  const ext = fileName.split(".").pop()?.toLowerCase() || "";
+  const lower = mimeType.toLowerCase();
+  if (lower.startsWith("image/") || ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"].includes(ext)) {
+    return "Galeri (Pictures/AtelierFrame)";
+  }
+  if (lower.startsWith("video/") || ["mp4", "webm", "mov", "mkv", "m4v"].includes(ext)) {
+    return "Galeri (Movies/AtelierFrame)";
+  }
+  if (lower.startsWith("audio/") || ["mp3", "wav", "m4a", "aac", "ogg"].includes(ext)) {
+    return "Musik (Music/AtelierFrame)";
+  }
+  return "Folder Download (AtelierFrame)";
+}
+
+async function blobUrlOrDataUrlToBase64(url: string): Promise<string> {
+  if (url.startsWith("data:")) {
+    return url;
+  }
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Gagal membaca berkas (${res.status}).`);
+  }
+  const blob = await res.blob();
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Gagal mengonversi data berkas."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function transcodeWebmBlobToMp4(
+  webmBlob: Blob,
+  bitrateMbps = 2.5
+): Promise<{ blob: Blob; dataUrl: string; mimeType: string }> {
+  const webmDataUrl = await new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error("Failed to read recorded video stream."));
+    r.readAsDataURL(webmBlob);
+  });
+
+  const bitrateKbps = Math.round(bitrateMbps * 1000);
+
+  if (isTauriRuntime()) {
+    const res = await invokeTauri<{
+      dataUrl: string;
+      mimeType: string;
+      fileSizeBytes: number;
+    }>("transcode_video_base64", {
+      base64Data: webmDataUrl,
+      inputExt: "webm",
+      targetFormat: "mp4",
+      bitrateKbps,
+    });
+    const outBlob = await (await fetch(res.dataUrl)).blob();
+    return {
+      blob: outBlob,
+      dataUrl: res.dataUrl,
+      mimeType: res.mimeType || "video/mp4",
+    };
+  }
+
+  if (isStandaloneApkWithoutServer()) {
+    throw new Error("Konversi MP4 membutuhkan aplikasi terpasang atau Companion Server URL di Settings.");
+  }
+
+  const res = await fetch(buildApiUrl("/api/media/transcode"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      base64Data: webmDataUrl,
+      targetFormat: "mp4",
+      bitrateKbps,
+    }),
+  });
+  const data = await parseJsonSafe<{ dataUrl?: string; mimeType?: string; error?: string }>(
+    res,
+    "MP4 Video Encoder"
+  );
+  if (!res.ok || !data.dataUrl) {
+    throw new Error(data.error || "Gagal mengonversi video ke MP4.");
+  }
+  const outBlob = await (await fetch(data.dataUrl)).blob();
+  return {
+    blob: outBlob,
+    dataUrl: data.dataUrl,
+    mimeType: data.mimeType || "video/mp4",
+  };
+}
+
+export async function triggerFileDownload(
+  dataUrlOrBlobUrl: string,
+  fileName: string
+): Promise<{ ok: boolean; destinationLabel: string; filePath?: string }> {
+  if (!dataUrlOrBlobUrl) {
+    emitSaveToast({
+      id: `toast-${Date.now()}`,
+      status: "error",
+      fileName,
+      destinationLabel: "",
+      message: `Data berkas ${fileName} tidak tersedia. Silakan proses ulang di studio.`,
+    });
+    return { ok: false, destinationLabel: "" };
+  }
+
+  const mimeType = guessMimeType(fileName, dataUrlOrBlobUrl);
+  const expectedDest = defaultDestinationLabel(fileName, mimeType);
+  const toastId = `toast-${Date.now()}`;
+
+  emitSaveToast({
+    id: toastId,
+    status: "saving",
+    fileName,
+    destinationLabel: expectedDest,
+    message: `Menyimpan ${fileName}...`,
+  });
+
+  if (isTauriRuntime()) {
+    try {
+      const resolvedUrl =
+        dataUrlOrBlobUrl.startsWith("/") && !dataUrlOrBlobUrl.startsWith("data:")
+          ? buildApiUrl(dataUrlOrBlobUrl)
+          : dataUrlOrBlobUrl;
+
+      let base64Data: string | null = null;
+      let sourceUrl: string | null = null;
+
+      if (resolvedUrl.startsWith("data:") || resolvedUrl.startsWith("blob:")) {
+        base64Data = await blobUrlOrDataUrlToBase64(resolvedUrl);
+      } else {
+        sourceUrl = resolvedUrl;
+      }
+
+      const saved = await invokeTauri<{
+        filePath: string;
+        fileName: string;
+        fileSizeBytes: number;
+        destinationLabel: string;
+        savedToGallery: boolean;
+      }>("save_exported_file", {
+        fileName,
+        mimeType,
+        base64Data,
+        sourceUrl,
+      });
+
+      emitSaveToast({
+        id: toastId,
+        status: "saved",
+        fileName: saved.fileName || fileName,
+        destinationLabel: saved.destinationLabel || expectedDest,
+        message: `Tersimpan ke ${saved.destinationLabel || expectedDest}`,
+      });
+      return {
+        ok: true,
+        destinationLabel: saved.destinationLabel || expectedDest,
+        filePath: saved.filePath,
+      };
+    } catch (err) {
+      // Fallback: if sourceUrl fetch in Kotlin failed, try JS fetch -> base64 -> native save
+      if (dataUrlOrBlobUrl.startsWith("http") || dataUrlOrBlobUrl.startsWith("/")) {
+        try {
+          const resolvedUrl = dataUrlOrBlobUrl.startsWith("/")
+            ? buildApiUrl(dataUrlOrBlobUrl)
+            : dataUrlOrBlobUrl;
+          const b64 = await blobUrlOrDataUrlToBase64(resolvedUrl);
+          const saved = await invokeTauri<{
+            filePath: string;
+            fileName: string;
+            fileSizeBytes: number;
+            destinationLabel: string;
+          }>("save_exported_file", {
+            fileName,
+            mimeType,
+            base64Data: b64,
+            sourceUrl: null,
+          });
+          emitSaveToast({
+            id: toastId,
+            status: "saved",
+            fileName: saved.fileName || fileName,
+            destinationLabel: saved.destinationLabel || expectedDest,
+            message: `Tersimpan ke ${saved.destinationLabel || expectedDest}`,
+          });
+          return {
+            ok: true,
+            destinationLabel: saved.destinationLabel || expectedDest,
+            filePath: saved.filePath,
+          };
+        } catch {
+          // continue to error toast below
+        }
+      }
+
+      const msg = extractErrorText(err);
+      emitSaveToast({
+        id: toastId,
+        status: "error",
+        fileName,
+        destinationLabel: expectedDest,
+        message: `Gagal menyimpan ${fileName}: ${msg}`,
+      });
+      return { ok: false, destinationLabel: expectedDest };
+    }
+  }
+
+  // Standard Web / Mobile Browser Preview fallback
+  try {
+    const a = document.createElement("a");
+    a.href = dataUrlOrBlobUrl;
+    a.download = fileName;
+    a.rel = "noopener noreferrer";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+
+    emitSaveToast({
+      id: toastId,
+      status: "saved",
+      fileName,
+      destinationLabel: "Folder Download Perangkat",
+      message: `Mengunduh ${fileName} ke Download perangkat`,
+    });
+    return { ok: true, destinationLabel: "Folder Download Perangkat" };
+  } catch (err) {
+    emitSaveToast({
+      id: toastId,
+      status: "error",
+      fileName,
+      destinationLabel: "Download",
+      message: `Gagal menyimpan ${fileName}: ${extractErrorText(err)}`,
+    });
+    return { ok: false, destinationLabel: "" };
+  }
 }
 
 export async function fileToWorkspaceMedia(file: File): Promise<WorkspaceMedia> {

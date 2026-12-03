@@ -10,6 +10,8 @@ export type ToolId =
   | "video-downloader"
   | "pdf-maker"
   | "file-optimizer"
+  | "queue"
+  | "history"
   | "settings";
 
 export type ToolCategory = "photo" | "video" | "docs";
@@ -175,3 +177,25 @@ export interface MediaDownloadJobStatus {
   codecSummary?: string;
   errorMessage?: string;
 }
+
+export interface QueueTaskItem {
+  id: string;
+  toolId: ToolId;
+  toolName: string;
+  title: string;
+  stageLabel: string;
+  progressPct: number;
+  status: "queued" | "running" | "done" | "error";
+  errorMessage?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SaveToastState {
+  id: string;
+  status: "saving" | "saved" | "error";
+  fileName: string;
+  destinationLabel: string;
+  message: string;
+}
+

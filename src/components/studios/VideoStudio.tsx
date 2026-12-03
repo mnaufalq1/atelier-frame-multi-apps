@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Download, Play, Pause, RefreshCw, Loader2, Scissors } from "lucide-react";
 import { MediaDropPrompt } from "../MediaDropPrompt";
 import { VideoEditParams, exportEditedVideo } from "../../services/videoEngine";
-import { formatBytes, triggerFileDownload } from "../../services/runtimeBridge";
+import { formatBytes, triggerFileDownload, upsertQueueTask } from "../../services/runtimeBridge";
 import { ExportJob, WorkspaceMedia } from "../../types/studio";
 
 interface VideoStudioProps {
@@ -10,6 +10,12 @@ interface VideoStudioProps {
   onMediaChange: (m: WorkspaceMedia | null) => void;
   onExportComplete: (job: ExportJob) => void;
 }
+
+const EXPORT_FORMATS: Array<{ id: "mp4" | "webm" | "gif"; label: string; note: string }> = [
+  { id: "mp4", label: "MP4", note: "Semua HP" },
+  { id: "webm", label: "WebM", note: "Ringan" },
+  { id: "gif", label: "GIF", note: "Animasi" },
+];
 
 export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, onExportComplete }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -24,6 +30,8 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
   const [filter, setFilter] = useState<VideoEditParams["filter"]>("none");
   const [overlayText, setOverlayText] = useState("");
   const [muteAudio, setMuteAudio] = useState(false);
+  const [targetFormat, setTargetFormat] = useState<"mp4" | "webm" | "gif">("mp4");
+  const [maxWidth, setMaxWidth] = useState<number>(1280);
 
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -80,6 +88,21 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
     setExporting(true);
     setProgress(5);
     setError(null);
+    const queueId = `vid-${Date.now()}`;
+    const formatUpper = targetFormat.toUpperCase();
+
+    upsertQueueTask({
+      id: queueId,
+      toolId: "video-studio",
+      toolName: "Video Studio",
+      title: `${media.name} → ${formatUpper}`,
+      stageLabel: `Merender timeline (${formatUpper})...`,
+      progressPct: 5,
+      status: "running",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+
     try {
       const res = await exportEditedVideo({
         srcDataUrl: media.dataUrl,
@@ -91,15 +114,44 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
           filter,
           overlayText,
           muteAudio,
-          targetFormat: "webm",
+          targetFormat,
           qualityBitrateMbps: 2.5,
-          maxWidth: 1280,
+          maxWidth,
         },
-        onProgress: setProgress,
+        onProgress: (pct) => {
+          setProgress(pct);
+          upsertQueueTask({
+            id: queueId,
+            toolId: "video-studio",
+            toolName: "Video Studio",
+            title: `${media.name} → ${formatUpper}`,
+            stageLabel:
+              pct >= 75 && targetFormat === "mp4"
+                ? "Mengonversi MP4 kompatibel semua perangkat..."
+                : `Merender timeline (${formatUpper})...`,
+            progressPct: pct,
+            status: "running",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          });
+        },
       });
       const base = media.name.replace(/\.[^/.]+$/, "");
       const fileName = `${base}_edited.${res.ext}`;
-      triggerFileDownload(res.dataUrl, fileName);
+      const outcome = await triggerFileDownload(res.dataUrl, fileName);
+
+      upsertQueueTask({
+        id: queueId,
+        toolId: "video-studio",
+        toolName: "Video Studio",
+        title: fileName,
+        stageLabel: outcome.ok ? `Tersimpan ke ${outcome.destinationLabel}` : "Selesai dirender",
+        progressPct: 100,
+        status: "done",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+
       onExportComplete({
         id: `job-${Date.now()}`,
         toolId: "video-studio",
@@ -108,11 +160,24 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
         mimeType: res.mimeType,
         originalBytes: media.sizeBytes,
         outputBytes: res.blob.size,
-        dataUrl: res.dataUrl,
+        dataUrl: res.blob.size <= 3_500_000 ? res.dataUrl : "",
         createdAt: Date.now(),
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Video export failed.");
+      const msg = err instanceof Error ? err.message : "Ekspor video gagal.";
+      setError(msg);
+      upsertQueueTask({
+        id: queueId,
+        toolId: "video-studio",
+        toolName: "Video Studio",
+        title: `${media.name} → ${formatUpper}`,
+        stageLabel: "Render gagal",
+        progressPct: progress,
+        status: "error",
+        errorMessage: msg,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
     } finally {
       setExporting(false);
     }
@@ -330,12 +395,64 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
           </label>
         </div>
 
+        {/* Export Format & Resolution (Matches Photo Studio style) */}
+        <div className="space-y-2 border-t border-[#2A2E35] pt-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[#F2F0EB]">Format Ekspor</span>
+            <span className="text-[11px] text-[#8E939E]">
+              {targetFormat === "mp4"
+                ? "Kompatibel semua HP"
+                : targetFormat === "webm"
+                  ? "Ukuran hemat web"
+                  : "Animasi tanpa suara"}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5">
+            {EXPORT_FORMATS.map((fmt) => {
+              const active = targetFormat === fmt.id;
+              return (
+                <button
+                  key={fmt.id}
+                  type="button"
+                  onClick={() => setTargetFormat(fmt.id)}
+                  className={`min-h-[42px] px-2 py-1.5 rounded-lg border text-center transition-colors ${
+                    active
+                      ? "border-[#E85D2A] bg-[#E85D2A]/20 text-[#F2F0EB]"
+                      : "border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB]"
+                  }`}
+                >
+                  <div className="text-xs font-semibold">{fmt.label}</div>
+                  <div className="text-[10px] opacity-80">{fmt.note}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <span className="text-xs text-[#8E939E]">Resolusi Maks</span>
+            <select
+              value={maxWidth}
+              onChange={(e) => setMaxWidth(Number(e.target.value))}
+              className="min-h-[38px] px-2.5 rounded-lg bg-[#111214] border border-[#2A2E35] font-mono-tabular text-xs text-[#F2F0EB]"
+            >
+              <option value={1920}>1080p (Full HD)</option>
+              <option value={1280}>720p (HD)</option>
+              <option value={854}>480p (Ringan)</option>
+            </select>
+          </div>
+        </div>
+
         {error && <div className="p-2.5 rounded-lg bg-[#DC3E3E]/15 border border-[#DC3E3E]/40 text-xs text-[#F2F0EB]">{error}</div>}
 
         {exporting && (
           <div className="space-y-1">
             <div className="flex justify-between text-xs font-mono-tabular text-[#8E939E]">
-              <span>Rendering Timeline...</span>
+              <span>
+                {progress >= 75 && targetFormat === "mp4"
+                  ? "Mengonversi MP4..."
+                  : `Merender ${targetFormat.toUpperCase()}...`}
+              </span>
               <span>{progress}%</span>
             </div>
             <div className="h-1.5 rounded-full bg-[#111214] overflow-hidden">
@@ -348,10 +465,10 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({ media, onMediaChange, 
           type="button"
           disabled={exporting}
           onClick={() => void handleExport()}
-          className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2"
+          className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] active:scale-[0.99] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2 transition-all"
         >
           {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-          Render & Export WebM
+          Render &amp; Simpan {targetFormat.toUpperCase()}
         </button>
       </aside>
     </div>

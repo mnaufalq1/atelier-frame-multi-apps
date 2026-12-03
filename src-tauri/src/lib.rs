@@ -47,6 +47,24 @@ pub struct ProcessedImageResult {
     pub size_bytes: usize,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveExportedFileResult {
+    pub file_path: String,
+    pub file_name: String,
+    pub file_size_bytes: u64,
+    pub destination_label: String,
+    pub saved_to_gallery: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscodedVideoResult {
+    pub data_url: String,
+    pub mime_type: String,
+    pub file_size_bytes: usize,
+}
+
 fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
@@ -389,6 +407,244 @@ async fn download_universal_mp4_ytdlp(
     }
 }
 
+#[tauri::command]
+async fn save_exported_file(
+    app: AppHandle,
+    file_name: String,
+    mime_type: String,
+    base64_data: Option<String>,
+    source_url: Option<String>,
+) -> Result<SaveExportedFileResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        let res = tokio::task::spawn_blocking(move || {
+            app.atelier_media().save_exported_file(
+                tauri_plugin_atelier_media::SaveExportedFileRequest {
+                    file_name,
+                    mime_type,
+                    base64_data,
+                    source_url,
+                },
+            )
+        })
+        .await
+        .map_err(|e| format!("Task gagal: {e}"))?
+        .map_err(|e| e.to_string())?;
+
+        return Ok(SaveExportedFileResult {
+            file_path: res.file_path,
+            file_name: res.file_name,
+            file_size_bytes: res.file_size_bytes,
+            destination_label: res.destination_label,
+            saved_to_gallery: res.saved_to_gallery,
+        });
+    }
+
+    #[cfg(target_os = "ios")]
+    {
+        let _ = (app, file_name, mime_type, base64_data, source_url);
+        return Err("Save command is configured for Android and Desktop targets.".to_string());
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let _ = app;
+        let sanitized: String = file_name
+            .trim()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let clean_name = if sanitized.is_empty() {
+            format!("atelier_export_{}.bin", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0))
+        } else {
+            sanitized
+        };
+
+        let ext = clean_name
+            .rsplit('.')
+            .next()
+            .unwrap_or("")
+            .to_lowercase();
+        let lower_mime = mime_type.to_lowercase();
+        let is_image = lower_mime.starts_with("image/")
+            || matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "ico");
+        let is_video = lower_mime.starts_with("video/")
+            || matches!(ext.as_str(), "mp4" | "webm" | "mov" | "mkv" | "m4v");
+        let is_audio = lower_mime.starts_with("audio/")
+            || matches!(ext.as_str(), "mp3" | "wav" | "m4a" | "aac" | "ogg");
+
+        let user_dirs = directories::UserDirs::new();
+        let (base_dir, dest_label, is_gallery) = if is_image {
+            (
+                user_dirs
+                    .as_ref()
+                    .and_then(|u| u.picture_dir().map(|p| p.to_path_buf()))
+                    .or_else(|| user_dirs.as_ref().and_then(|u| u.download_dir().map(|p| p.to_path_buf())))
+                    .unwrap_or_else(std::env::temp_dir),
+                "Pictures/AtelierFrame".to_string(),
+                true,
+            )
+        } else if is_video {
+            (
+                user_dirs
+                    .as_ref()
+                    .and_then(|u| u.video_dir().map(|p| p.to_path_buf()))
+                    .or_else(|| user_dirs.as_ref().and_then(|u| u.download_dir().map(|p| p.to_path_buf())))
+                    .unwrap_or_else(std::env::temp_dir),
+                "Videos/AtelierFrame".to_string(),
+                true,
+            )
+        } else if is_audio {
+            (
+                user_dirs
+                    .as_ref()
+                    .and_then(|u| u.audio_dir().map(|p| p.to_path_buf()))
+                    .or_else(|| user_dirs.as_ref().and_then(|u| u.download_dir().map(|p| p.to_path_buf())))
+                    .unwrap_or_else(std::env::temp_dir),
+                "Music/AtelierFrame".to_string(),
+                true,
+            )
+        } else {
+            (
+                user_dirs
+                    .as_ref()
+                    .and_then(|u| u.download_dir().map(|p| p.to_path_buf()))
+                    .unwrap_or_else(std::env::temp_dir),
+                "Downloads/AtelierFrame".to_string(),
+                false,
+            )
+        };
+
+        let target_dir = base_dir.join("AtelierFrame");
+        fs::create_dir_all(&target_dir)
+            .map_err(|e| format!("Could not prepare save folder: {e}"))?;
+
+        let bytes = if let Some(b64) = base64_data.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let clean = b64.split(',').last().unwrap_or(b64);
+            STANDARD
+                .decode(clean)
+                .map_err(|e| format!("Invalid base64 data: {e}"))?
+        } else if let Some(url) = source_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let resp = reqwest::get(url)
+                .await
+                .map_err(|e| format!("Failed to fetch source file: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("Server returned HTTP {}", resp.status()));
+            }
+            resp.bytes()
+                .await
+                .map_err(|e| format!("Failed to read response bytes: {e}"))?
+                .to_vec()
+        } else {
+            return Err("No file data or source URL provided.".to_string());
+        };
+
+        let dest_path = target_dir.join(&clean_name);
+        fs::write(&dest_path, &bytes).map_err(|e| format!("Failed to write file: {e}"))?;
+
+        Ok(SaveExportedFileResult {
+            file_path: dest_path.to_string_lossy().to_string(),
+            file_name: clean_name,
+            file_size_bytes: bytes.len() as u64,
+            destination_label: dest_label,
+            saved_to_gallery: is_gallery,
+        })
+    }
+}
+
+#[tauri::command]
+async fn transcode_video_base64(
+    app: AppHandle,
+    base64_data: String,
+    input_ext: String,
+    target_format: String,
+    bitrate_kbps: Option<u32>,
+) -> Result<TranscodedVideoResult, String> {
+    let clean = base64_data
+        .split(',')
+        .last()
+        .unwrap_or(base64_data.as_str());
+    let input_bytes = STANDARD
+        .decode(clean)
+        .map_err(|e| format!("Invalid base64 video: {e}"))?;
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let temp_dir = app.path().temp_dir().unwrap_or_else(|_| std::env::temp_dir());
+    let _ = fs::create_dir_all(&temp_dir);
+
+    let safe_in_ext = if input_ext.trim().is_empty() { "webm" } else { input_ext.trim() };
+    let safe_out_ext = if target_format.trim().is_empty() { "mp4" } else { target_format.trim() };
+    let in_path = temp_dir.join(format!("atelier_in_{stamp}.{safe_in_ext}"));
+    let out_path = temp_dir.join(format!("atelier_out_{stamp}.{safe_out_ext}"));
+
+    fs::write(&in_path, &input_bytes)
+        .map_err(|e| format!("Failed to write temp video: {e}"))?;
+
+    let kbps = bitrate_kbps.unwrap_or(2500).clamp(500, 12000);
+    let ffmpeg_args = if safe_out_ext.eq_ignore_ascii_case("mp4") {
+        vec![
+            "-c:v".to_string(),
+            "libx264".to_string(),
+            "-preset".to_string(),
+            "veryfast".to_string(),
+            "-pix_fmt".to_string(),
+            "yuv420p".to_string(),
+            "-b:v".to_string(),
+            format!("{kbps}k"),
+            "-c:a".to_string(),
+            "aac".to_string(),
+            "-b:a".to_string(),
+            "192k".to_string(),
+            "-movflags".to_string(),
+            "+faststart".to_string(),
+        ]
+    } else {
+        vec!["-b:v".to_string(), format!("{kbps}k")]
+    };
+
+    let convert_res = convert_video_ffmpeg(
+        app,
+        in_path.to_string_lossy().to_string(),
+        out_path.to_string_lossy().to_string(),
+        ffmpeg_args,
+    )
+    .await;
+
+    let _ = fs::remove_file(&in_path);
+
+    match convert_res {
+        Ok(final_out_path) => {
+            let out_bytes = fs::read(&final_out_path)
+                .map_err(|e| format!("Failed to read transcoded video: {e}"))?;
+            let _ = fs::remove_file(&final_out_path);
+            let mime = if safe_out_ext.eq_ignore_ascii_case("mp4") {
+                "video/mp4"
+            } else {
+                "video/webm"
+            };
+            let encoded = STANDARD.encode(&out_bytes);
+            Ok(TranscodedVideoResult {
+                data_url: format!("data:{mime};base64,{encoded}"),
+                mime_type: mime.to_string(),
+                file_size_bytes: out_bytes.len(),
+            })
+        }
+        Err(e) => {
+            let _ = fs::remove_file(&out_path);
+            Err(e)
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -404,7 +660,9 @@ pub fn run() {
             convert_video_ffmpeg,
             inspect_video_ytdlp,
             download_video_ytdlp,
-            download_universal_mp4_ytdlp
+            download_universal_mp4_ytdlp,
+            save_exported_file,
+            transcode_video_base64
         ])
         .run(tauri::generate_context!())
         .expect("error while running Atelier Frame");

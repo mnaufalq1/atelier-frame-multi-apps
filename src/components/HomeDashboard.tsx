@@ -1,8 +1,8 @@
 import React, { useRef, useState } from "react";
-import { Upload, ArrowRight, Sparkles, Loader2, Laptop, Smartphone, ExternalLink, Cpu, Monitor } from "lucide-react";
+import { Upload, ArrowRight, Sparkles, Loader2, Laptop, Smartphone, Cpu, Monitor } from "lucide-react";
 import { STUDIO_TOOLS, SAMPLE_IMAGES, loadSampleAsWorkspaceMedia } from "../data/samples";
 import { useDeviceTelemetry } from "../services/deviceTelemetry";
-import { fileToWorkspaceMedia, formatBytes, requestAiAnalysis, triggerFileDownload } from "../services/runtimeBridge";
+import { fileToWorkspaceMedia, formatBytes, requestAiAnalysis } from "../services/runtimeBridge";
 import { ExportJob, ToolId, WorkspaceMedia } from "../types/studio";
 import { getToolIcon } from "./StudioShell";
 
@@ -329,69 +329,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             );
           })}
         </div>
-      </section>
-
-      {/* Recent Local Session Exports */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-lg font-semibold text-[#F2F0EB]">Recent Exports</h2>
-          <span className="text-xs text-[#8E939E]">Stored locally on this device</span>
-        </div>
-
-        {exportHistory.length === 0 ? (
-          <div className="rounded-xl border border-[#2A2E35] bg-[#181A1E] p-6 text-center text-xs text-[#8E939E]">
-            No exported files yet in this session. Open any studio above to preview and export your first asset.
-          </div>
-        ) : (
-          <div className="rounded-xl border border-[#2A2E35] bg-[#181A1E] divide-y divide-[#2A2E35] overflow-hidden">
-            {exportHistory.slice(0, 6).map((job) => {
-              const savedPct =
-                job.originalBytes > 0 && job.outputBytes < job.originalBytes
-                  ? Math.round(((job.originalBytes - job.outputBytes) / job.originalBytes) * 100)
-                  : 0;
-              return (
-                <div
-                  key={job.id}
-                  className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-[#202328]/40 transition-colors"
-                >
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-[#F2F0EB] truncate">{job.fileName}</div>
-                    <div className="text-xs text-[#8E939E] flex items-center gap-2">
-                      <span>{job.toolName}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono-tabular">{formatBytes(job.outputBytes)}</span>
-                      {savedPct > 0 && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono-tabular text-[#2E9E66]">-{savedPct}% saved</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onLaunchTool(job.toolId)}
-                      className="min-h-[36px] px-3 rounded-md border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB]"
-                    >
-                      Open Studio
-                    </button>
-                    {job.dataUrl && (
-                      <button
-                        type="button"
-                        onClick={() => triggerFileDownload(job.dataUrl, job.fileName)}
-                        className="min-h-[36px] px-3 rounded-md bg-[#202328] hover:bg-[#2A2E35] text-xs font-medium text-[#F2F0EB] inline-flex items-center gap-1.5"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5 text-[#E85D2A]" />
-                        Save
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
       </section>
     </div>
   );

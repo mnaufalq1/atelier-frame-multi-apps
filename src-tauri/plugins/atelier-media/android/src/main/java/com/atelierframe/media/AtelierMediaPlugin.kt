@@ -2,9 +2,11 @@ package com.atelierframe.media
 
 import android.app.Activity
 import android.content.ContentValues
+import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Base64
 import android.webkit.WebView
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -23,6 +25,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 
 @InvokeArg
@@ -46,6 +50,14 @@ class ConvertVideoArgs {
     lateinit var inputPath: String
     lateinit var outputPath: String
     var args: List<String> = emptyList()
+}
+
+@InvokeArg
+class SaveExportedFileArgs {
+    lateinit var fileName: String
+    var mimeType: String = "application/octet-stream"
+    var base64Data: String? = null
+    var sourceUrl: String? = null
 }
 
 @TauriPlugin
@@ -429,6 +441,191 @@ class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
                 invoke.resolve(ret)
             } catch (e: Exception) {
                 invoke.reject(e.message ?: "Could not update downloader database.")
+            }
+        }
+    }
+
+    private fun sanitizeFileName(raw: String): String {
+        val cleaned = raw.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_").replace(Regex("_+"), "_")
+        return cleaned.ifEmpty { "atelier_export_${System.currentTimeMillis()}" }
+    }
+
+    private fun resolveDestinationKind(fileName: String, mimeType: String): String {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        val mime = mimeType.lowercase()
+        return when {
+            mime.startsWith("image/") || ext in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico") -> "image"
+            mime.startsWith("video/") || ext in setOf("mp4", "webm", "mov", "mkv", "m4v") -> "video"
+            mime.startsWith("audio/") || ext in setOf("mp3", "wav", "m4a", "aac", "ogg") -> "audio"
+            else -> "download"
+        }
+    }
+
+    private fun saveAnyFileToDeviceStorage(
+        sourceFile: File,
+        fileName: String,
+        mimeType: String
+    ): Triple<String, String, Boolean> {
+        val kind = resolveDestinationKind(fileName, mimeType)
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val (subDir, label, isGallery) = when (kind) {
+                "image" -> Triple(Environment.DIRECTORY_PICTURES, "Galeri (Pictures/AtelierFrame)", true)
+                "video" -> Triple(Environment.DIRECTORY_MOVIES, "Galeri (Movies/AtelierFrame)", true)
+                "audio" -> Triple(Environment.DIRECTORY_MUSIC, "Musik (Music/AtelierFrame)", true)
+                else -> Triple(Environment.DIRECTORY_DOWNLOADS, "Folder Download (AtelierFrame)", false)
+            }
+            val targetDir = File(Environment.getExternalStoragePublicDirectory(subDir), "AtelierFrame")
+            targetDir.mkdirs()
+            val dest = File(targetDir, fileName)
+            sourceFile.copyTo(dest, overwrite = true)
+            MediaScannerConnection.scanFile(activity, arrayOf(dest.absolutePath), arrayOf(mimeType), null)
+            return Triple(dest.absolutePath, label, isGallery)
+        }
+
+        data class MediaStoreTarget(
+            val collection: android.net.Uri,
+            val relDir: String,
+            val label: String,
+            val isGallery: Boolean
+        )
+
+        val resolver = activity.contentResolver
+        val target = when (kind) {
+            "image" -> MediaStoreTarget(
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                "${Environment.DIRECTORY_PICTURES}/AtelierFrame",
+                "Galeri (Pictures/AtelierFrame)",
+                true
+            )
+            "video" -> MediaStoreTarget(
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                "${Environment.DIRECTORY_MOVIES}/AtelierFrame",
+                "Galeri (Movies/AtelierFrame)",
+                true
+            )
+            "audio" -> MediaStoreTarget(
+                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                "${Environment.DIRECTORY_MUSIC}/AtelierFrame",
+                "Musik (Music/AtelierFrame)",
+                true
+            )
+            else -> MediaStoreTarget(
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                "${Environment.DIRECTORY_DOWNLOADS}/AtelierFrame",
+                "Folder Download (AtelierFrame)",
+                false
+            )
+        }
+
+        fun writeToCollection(
+            collectionUri: android.net.Uri,
+            relDir: String,
+            targetMime: String
+        ): String? {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, targetMime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(collectionUri, values) ?: return null
+            return try {
+                val out = resolver.openOutputStream(uri)
+                    ?: throw IllegalStateException("Cannot open destination MediaStore stream")
+                out.use { stream ->
+                    sourceFile.inputStream().use { input ->
+                        input.copyTo(stream)
+                    }
+                }
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                uri.toString()
+            } catch (e: Exception) {
+                runCatching { resolver.delete(uri, null, null) }
+                null
+            }
+        }
+
+        val primaryUri = runCatching {
+            writeToCollection(target.collection, target.relDir, mimeType)
+        }.getOrNull()
+
+        if (primaryUri != null) {
+            return Triple(primaryUri, target.label, target.isGallery)
+        }
+
+        // Fallback to Downloads collection (handles .ico, .bmp, .webm on strict OEM MediaStore providers)
+        val downloadsUri = writeToCollection(
+            MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+            "${Environment.DIRECTORY_DOWNLOADS}/AtelierFrame",
+            "application/octet-stream"
+        ) ?: throw IllegalStateException("Gagal menyimpan berkas ke penyimpanan perangkat.")
+
+        return Triple(downloadsUri, "Folder Download (AtelierFrame)", false)
+    }
+
+    @Command
+    fun saveExportedFile(invoke: Invoke) {
+        val args = invoke.parseArgs(SaveExportedFileArgs::class.java)
+        scope.launch {
+            val tempFile = File(activity.cacheDir, "atelier_export_${UUID.randomUUID()}.tmp")
+            try {
+                val cleanName = sanitizeFileName(args.fileName)
+                val b64 = args.base64Data?.trim().orEmpty()
+                val srcUrl = args.sourceUrl?.trim().orEmpty()
+
+                if (b64.isNotEmpty()) {
+                    val cleanB64 = b64.substringAfter("base64,", b64)
+                    val bytes = Base64.decode(cleanB64, Base64.DEFAULT)
+                    tempFile.writeBytes(bytes)
+                } else if (srcUrl.isNotEmpty()) {
+                    val conn = (URL(srcUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 25000
+                        readTimeout = 60000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "Mozilla/5.0 AtelierFrame/2.0")
+                    }
+                    try {
+                        val code = conn.responseCode
+                        if (code !in 200..299) {
+                            throw IllegalStateException("Server merespons HTTP $code saat mengunduh berkas.")
+                        }
+                        conn.inputStream.use { input ->
+                            tempFile.outputStream().use { out ->
+                                input.copyTo(out)
+                            }
+                        }
+                    } finally {
+                        conn.disconnect()
+                    }
+                } else {
+                    throw IllegalArgumentException("Tidak ada data berkas atau URL sumber untuk disimpan.")
+                }
+
+                if (!tempFile.exists() || tempFile.length() == 0L) {
+                    throw IllegalStateException("Berkas hasil ekspor kosong.")
+                }
+
+                val (savedPath, destLabel, savedToGallery) = saveAnyFileToDeviceStorage(
+                    tempFile,
+                    cleanName,
+                    args.mimeType
+                )
+
+                val ret = JSObject().apply {
+                    put("filePath", savedPath)
+                    put("fileName", cleanName)
+                    put("fileSizeBytes", tempFile.length())
+                    put("destinationLabel", destLabel)
+                    put("savedToGallery", savedToGallery)
+                }
+                invoke.resolve(ret)
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "Gagal menyimpan berkas ke perangkat.")
+            } finally {
+                tempFile.delete()
             }
         }
     }

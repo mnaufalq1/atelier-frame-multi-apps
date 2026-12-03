@@ -1,3 +1,5 @@
+import { isTauriRuntime, transcodeWebmBlobToMp4 } from "./runtimeBridge";
+
 export interface VideoEditParams {
   startTime: number;
   endTime: number;
@@ -6,7 +8,7 @@ export interface VideoEditParams {
   filter: "none" | "warm" | "bw" | "high-contrast" | "vintage";
   overlayText: string;
   muteAudio: boolean;
-  targetFormat: "webm" | "gif" | "wav";
+  targetFormat: "mp4" | "webm" | "gif" | "wav";
   qualityBitrateMbps: number;
   maxWidth: number;
 }
@@ -295,7 +297,7 @@ export async function exportEditedVideo(params: {
     return { blob: gifBlob, dataUrl, mimeType: "image/gif", ext: "gif" };
   }
 
-  // Real-time MediaRecorder transcode to WebM
+  // Real-time MediaRecorder transcode to WebM or direct MP4
   video.currentTime = start;
   video.playbackRate = edit.speed;
   await new Promise<void>((r) => {
@@ -303,9 +305,20 @@ export async function exportEditedVideo(params: {
   });
 
   const stream = canvas.captureStream(30);
-  const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-    ? "video/webm;codecs=vp9"
-    : "video/webm";
+  const supportsDirectMp4 =
+    !isTauriRuntime() &&
+    (MediaRecorder.isTypeSupported("video/mp4;codecs=avc1.42E01E,mp4a.40.2") ||
+      MediaRecorder.isTypeSupported("video/mp4"));
+
+  const useDirectMp4 = edit.targetFormat === "mp4" && supportsDirectMp4;
+  const mime = useDirectMp4
+    ? MediaRecorder.isTypeSupported("video/mp4;codecs=avc1.42E01E,mp4a.40.2")
+      ? "video/mp4;codecs=avc1.42E01E,mp4a.40.2"
+      : "video/mp4"
+    : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+      ? "video/webm;codecs=vp9"
+      : "video/webm";
+
   const recorder = new MediaRecorder(stream, {
     mimeType: mime,
     videoBitsPerSecond: edit.qualityBitrateMbps * 1_000_000,
@@ -319,11 +332,16 @@ export async function exportEditedVideo(params: {
   recorder.start(100);
   await video.play();
 
+  const renderCap = edit.targetFormat === "mp4" && !useDirectMp4 ? 74 : 96;
+
   await new Promise<void>((resolve) => {
     let rafId = 0;
     const tick = () => {
       drawFrame();
-      const pct = Math.min(98, Math.round(((video.currentTime - start) / Math.max(0.1, end - start)) * 95));
+      const pct = Math.min(
+        renderCap,
+        Math.round(((video.currentTime - start) / Math.max(0.1, end - start)) * renderCap)
+      );
       onProgress?.(Math.max(5, pct));
       if (video.currentTime >= end || video.ended) {
         video.pause();
@@ -337,12 +355,31 @@ export async function exportEditedVideo(params: {
   });
 
   recorder.stop();
-  const webmBlob = await new Promise<Blob>((resolve) => {
-    recorder.onstop = () => resolve(new Blob(chunks, { type: "video/webm" }));
+  const recordedBlob = await new Promise<Blob>((resolve) => {
+    recorder.onstop = () =>
+      resolve(new Blob(chunks, { type: useDirectMp4 ? "video/mp4" : "video/webm" }));
   });
-  const dataUrl = await blobToDataUrl(webmBlob);
+
+  if (edit.targetFormat === "mp4" && !useDirectMp4) {
+    onProgress?.(82);
+    const mp4 = await transcodeWebmBlobToMp4(recordedBlob, edit.qualityBitrateMbps);
+    onProgress?.(100);
+    return {
+      blob: mp4.blob,
+      dataUrl: mp4.dataUrl,
+      mimeType: "video/mp4",
+      ext: "mp4",
+    };
+  }
+
+  const dataUrl = await blobToDataUrl(recordedBlob);
   onProgress?.(100);
-  return { blob: webmBlob, dataUrl, mimeType: "video/webm", ext: "webm" };
+  return {
+    blob: recordedBlob,
+    dataUrl,
+    mimeType: useDirectMp4 ? "video/mp4" : "video/webm",
+    ext: useDirectMp4 ? "mp4" : "webm",
+  };
 }
 
 function blobToDataUrl(blob: Blob): Promise<string> {

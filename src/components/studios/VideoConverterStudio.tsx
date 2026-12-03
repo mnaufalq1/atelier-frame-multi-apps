@@ -16,7 +16,7 @@ export const VideoConverterStudio: React.FC<VideoConverterStudioProps> = ({
   onMediaChange,
   onExportComplete,
 }) => {
-  const [targetFormat, setTargetFormat] = useState<"webm" | "gif" | "wav">("webm");
+  const [targetFormat, setTargetFormat] = useState<"mp4" | "webm" | "gif" | "wav">("mp4");
   const [maxWidth, setMaxWidth] = useState<number>(1280);
   const [bitrateMbps, setBitrateMbps] = useState<number>(2.5);
   const [converting, setConverting] = useState(false);
@@ -174,6 +174,7 @@ export const VideoConverterStudio: React.FC<VideoConverterStudioProps> = ({
           <div className="space-y-1.5">
             {(
               [
+                { id: "mp4", label: "MP4 (Universal H.264)", note: "Semua perangkat" },
                 { id: "webm", label: "WebM (VP9/VP8)", note: "High-efficiency video" },
                 { id: "gif", label: "Animated GIF", note: "Looping clip preview" },
                 { id: "wav", label: "WAV Audio", note: "Uncompressed PCM audio" },
@@ -215,7 +216,7 @@ export const VideoConverterStudio: React.FC<VideoConverterStudioProps> = ({
               </select>
             </div>
 
-            {targetFormat === "webm" && (
+            {(targetFormat === "webm" || targetFormat === "mp4") && (
               <div>
                 <div className="flex justify-between text-xs mb-1">
                   <span className="text-[#8E939E]">Target Bitrate</span>

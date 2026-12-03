@@ -86,3 +86,23 @@ pub struct UpdateExtractorResponse {
     pub status: String,
     pub version: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveExportedFileRequest {
+    pub file_name: String,
+    pub mime_type: String,
+    pub base64_data: Option<String>,
+    pub source_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveExportedFileResponse {
+    pub file_path: String,
+    pub file_name: String,
+    pub file_size_bytes: u64,
+    pub destination_label: String,
+    pub saved_to_gallery: bool,
+}
+
