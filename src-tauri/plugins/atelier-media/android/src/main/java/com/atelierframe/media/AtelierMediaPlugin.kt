@@ -80,6 +80,7 @@ class AddWhatsAppStickerPackArgs {
     var publisher: String = "Atelier Frame"
     var trayBase64Png: String = ""
     var stickers: List<StickerPayloadItem> = emptyList()
+    var animated: Boolean = false
 }
 
 @TauriPlugin
@@ -767,6 +768,11 @@ class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
                     Pair(bytes, item.emojis.ifEmpty { listOf("😄") })
                 }.toMutableList()
 
+                val isAnimated = args.animated || decodedStickers.any { pair ->
+                    val header = if (pair.first.size > 32) String(pair.first.copyOfRange(0, 32), Charsets.US_ASCII) else ""
+                    header.contains("ANIM") || header.contains("VP8X")
+                }
+
                 // WhatsApp strictly enforces 3..30 stickers per pack; pad if < 3
                 var padIdx = 0
                 while (decodedStickers.size < 3) {
@@ -792,6 +798,7 @@ class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
                     name = packName,
                     publisher = publisher,
                     trayBytes = trayBytes,
+                    isAnimated = isAnimated,
                     stickers = finalStickers
                 )
 
@@ -813,7 +820,7 @@ class AtelierMediaPlugin(private val activity: Activity) : Plugin(activity) {
                 val handlers = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
                 if (handlers.isEmpty()) {
                     throw ActivityNotFoundException(
-                        "Aplikasi WhatsApp tidak ditemukan di perangkat ini. Anda tetap dapat menyimpan file WebP."
+                        "Aplikasi WhatsApp tidak ditemukan di perangkat ini. Silakan pasang aplikasi WhatsApp atau gunakan opsi ekspor .wastickers."
                     )
                 }
 

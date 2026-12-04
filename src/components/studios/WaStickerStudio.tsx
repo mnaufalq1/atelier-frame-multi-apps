@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import JSZip from "jszip";
 import {
+  AlertCircle,
   CheckCircle2,
   Download,
   Film,
@@ -40,6 +41,12 @@ import {
   requestAiImageEdit,
   triggerFileDownload,
 } from "../../services/runtimeBridge";
+import {
+  clearPersistedStickerPack,
+  loadPersistedStickerPack,
+  removeStickerFromPersistedPack,
+  savePersistedStickerPack,
+} from "../../services/stickerPackStore";
 import { EditorExitGuard, ExportJob, StickerItem, WorkspaceMedia } from "../../types/studio";
 
 interface WaStickerStudioProps {
@@ -62,6 +69,63 @@ function detectStickerSourceKind(media: WorkspaceMedia | null): StickerSourceKin
 function formatSec(sec: number): string {
   const safe = Math.max(0, sec);
   return `${safe.toFixed(1)}d`;
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Gagal membaca berkas stiker."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function validateWhatsAppPackRequirements(
+  packItems: StickerItem[],
+  packTitle: string
+): { valid: boolean; message?: string } {
+  const trimmed = packTitle.trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      message: "Nama paket stiker tidak boleh kosong. Silakan beri nama paket stiker Anda.",
+    };
+  }
+
+  if (packItems.length === 0) {
+    return {
+      valid: false,
+      message: "Belum ada stiker di dalam paket. Buat stiker lalu ketuk 'Tambah ke Paket' terlebih dahulu.",
+    };
+  }
+
+  if (packItems.length < 3) {
+    const sisa = 3 - packItems.length;
+    return {
+      valid: false,
+      message: `Paket stiker WhatsApp memerlukan minimal 3 stiker agar bisa dipasang. Saat ini baru ada ${packItems.length} stiker. Silakan tambahkan ${sisa} stiker lagi ke paket.`,
+    };
+  }
+
+  if (packItems.length > 30) {
+    return {
+      valid: false,
+      message: `Paket stiker WhatsApp maksimal 30 stiker. Saat ini ada ${packItems.length} stiker. Hapus ${packItems.length - 30} stiker terlebih dahulu.`,
+    };
+  }
+
+  for (let i = 0; i < packItems.length; i++) {
+    const item = packItems[i];
+    const maxAllowed = item.isAnimated ? 500_000 : 100_000;
+    if (item.sizeBytes > maxAllowed) {
+      return {
+        valid: false,
+        message: `Stiker nomor ${i + 1} (${item.name}) berukuran ${formatBytes(item.sizeBytes)}, melebihi batas resmi WhatsApp (${item.isAnimated ? "500 KB untuk animasi" : "100 KB untuk foto statis"}). Sesuaikan atau buat ulang stiker tersebut agar lolos syarat WhatsApp.`,
+      };
+    }
+  }
+
+  return { valid: true };
 }
 
 export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
@@ -113,9 +177,12 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
     withinLimit: boolean;
   } | null>(null);
 
-  // Pack & Job state
+  // Persistent Pack state loaded from IndexedDB
   const [pack, setPack] = useState<StickerItem[]>([]);
   const [packName, setPackName] = useState("Atelier Frame Stickers");
+  const [packLoaded, setPackLoaded] = useState(false);
+
+  // Export & Alert state
   const [aiLoading, setAiLoading] = useState(false);
   const [waLoading, setWaLoading] = useState(false);
   const [exportingMode, setExportingMode] = useState<"webp" | "video" | "both" | "pack" | null>(null);
@@ -143,6 +210,24 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
     }),
     [fitMode, sourceKind, cornerRadius, strokeWidth, strokeColor, topText, bottomText, textColor, padding]
   );
+
+  // Load persistent sticker pack from IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    void loadPersistedStickerPack().then((persisted) => {
+      if (cancelled) return;
+      if (persisted.stickers.length > 0) {
+        setPack(persisted.stickers);
+      }
+      if (persisted.packName) {
+        setPackName(persisted.packName);
+      }
+      setPackLoaded(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Reset per-media state cleanly whenever a new file is loaded
   useEffect(() => {
@@ -305,7 +390,6 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
         vid.currentTime = trimStartSec;
       }
       void vid.play().catch(() => {
-        // Fallback if browser blocks unmuted autoplay: mute & retry
         vid.muted = true;
         setPreviewSoundOn(false);
         void vid.play().catch(() => {});
@@ -631,7 +715,7 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
       }
       const zipBlob = await zip.generateAsync({ type: "blob" });
       const url = URL.createObjectURL(zipBlob);
-      const fileName = `atelier_wa_sticker_pack_${pack.length}.zip`;
+      const fileName = `${(packName.trim() || "atelier_sticker_pack").replace(/\s+/g, "_")}_${pack.length}.zip`;
       await triggerFileDownload(url, fileName);
       onExportComplete({
         id: `job-${Date.now()}`,
@@ -644,7 +728,6 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
         dataUrl: "",
         createdAt: Date.now(),
       });
-      setHasUnsavedChanges(false);
       return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal membuat arsip ZIP paket stiker.");
@@ -652,123 +735,40 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
     } finally {
       setExportingMode(null);
     }
-  }, [onExportComplete, pack]);
+  }, [onExportComplete, pack, packName]);
 
-  const handleSaveBeforeExit = useCallback(async (): Promise<boolean> => {
-    if (pack.length > 0) return handleExportPackZip();
-    if (sourceKind === "photo") return handleExportStaticSingle();
-    return handleExportAnimatedWebp();
-  }, [handleExportAnimatedWebp, handleExportPackZip, handleExportStaticSingle, pack.length, sourceKind]);
-
-  const handleDiscard = useCallback(() => {
-    setPack([]);
-    setCutoutSource(null);
-    setDecodedGif(null);
-    setAnimatedWebpInfo(null);
-    setTopText("");
-    setBottomText("");
-    setStrokeWidth(14);
-    setPadding(24);
-    setHasUnsavedChanges(false);
-    onMediaChange(null);
-  }, [onMediaChange]);
-
-  const isDirty = Boolean(media && (hasUnsavedChanges || pack.length > 0));
-
-  useEffect(() => {
-    if (!registerExitGuard) return;
-    registerExitGuard(
-      isDirty
-        ? {
-            isDirty: true,
-            editorName: "Studio Stiker WA",
-            title: "Simpan atau Buang Stiker?",
-            description:
-              pack.length > 0
-                ? `${pack.length} stiker dalam paket belum diekspor ke perangkat.`
-                : `Desain stiker untuk "${media?.name || "media"}" belum disimpan.`,
-            saveLabel:
-              pack.length > 0
-                ? "Simpan Paket Stiker"
-                : sourceKind === "photo"
-                  ? "Simpan"
-                  : "Simpan",
-            discardLabel: "Buang",
-            onSave: handleSaveBeforeExit,
-            onDiscard: handleDiscard,
-          }
-        : null
-    );
-    return () => registerExitGuard(null);
-  }, [
-    registerExitGuard,
-    isDirty,
-    media?.name,
-    pack.length,
-    sourceKind,
-    handleSaveBeforeExit,
-    handleDiscard,
-  ]);
-
-  if (!media) {
-    return (
-      <MediaDropPrompt
-        mode="sticker"
-        title="Pembuat Stiker WhatsApp (Foto, GIF & Video)"
-        description="Buat stiker WebP 512×512 statis maupun animasi (otomatis ≤ 500 KB), potong durasi GIF/video, atur suara, tambah teks, dan ekspor klip video bersuara siap chat."
-        onMediaLoaded={onMediaChange}
-      />
-    );
-  }
-
-  const handleAiStickerCutout = async () => {
-    if (sourceKind !== "photo") return;
-    setAiLoading(true);
-    setError(null);
-    try {
-      const res = await requestAiImageEdit({
-        mode: "wa-sticker",
-        imageBase64: media.dataUrl,
-        mimeType: media.mimeType,
-      });
-      const alpha = await matteWhiteBackdropToAlpha(res.imageDataUrl);
-      setCutoutSource(alpha);
-      setAutoCutout(true);
-      setHasUnsavedChanges(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Pemotongan stiker AI gagal.");
-    } finally {
-      setAiLoading(false);
-    }
-  };
-
-  const handleAddToPack = async () => {
+  const handleAddToPack = useCallback(async (): Promise<boolean> => {
+    if (!media) return false;
     setError(null);
     setWaNotice(null);
 
-    if (sourceKind === "photo") {
-      if (!stickerPreviewUrl || !stickerBlob) return;
-      const idx = pack.length + 1;
-      setPack((prev) => [
-        ...prev,
-        {
+    try {
+      if (sourceKind === "photo") {
+        if (!stickerPreviewUrl || !stickerBlob) return false;
+        const idx = pack.length + 1;
+        const newItem: StickerItem = {
           id: `stk-${Date.now()}`,
           name: `sticker_${String(idx).padStart(2, "0")}.webp`,
           previewDataUrl: stickerPreviewUrl,
           blob: stickerBlob,
           sizeBytes: stickerBytes,
           isAnimated: false,
-        },
-      ]);
-      setHasUnsavedChanges(true);
-      return;
-    }
+        };
+        const updated = [...pack, newItem];
+        setPack(updated);
+        await savePersistedStickerPack({
+          packName,
+          stickers: updated,
+        });
+        setHasUnsavedChanges(false);
+        setWaNotice(`Stiker ditambahkan ke paket aplikasi (${formatBytes(stickerBytes)}).`);
+        return true;
+      }
 
-    setExportingMode("pack");
-    setExportProgress(8);
-    try {
+      setExportingMode("pack");
+      setExportProgress(8);
       const webpBuilt = await ensureAnimatedWebpBuilt();
-      if (!webpBuilt) return;
+      if (!webpBuilt) return false;
 
       const idx = pack.length + 1;
       let companionVideo: {
@@ -799,92 +799,203 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
         };
       }
 
-      setPack((prev) => [
-        ...prev,
-        {
-          id: `stk-${Date.now()}`,
-          name: `sticker_${String(idx).padStart(2, "0")}.webp`,
-          previewDataUrl: webpBuilt.url,
-          blob: webpBuilt.blob,
-          sizeBytes: webpBuilt.bytes,
-          isAnimated: true,
-          companionVideoUrl: companionVideo?.url,
-          companionVideoBlob: companionVideo?.blob,
-          companionVideoName: companionVideo?.name,
-          companionVideoBytes: companionVideo?.bytes,
-        },
-      ]);
-      setHasUnsavedChanges(true);
+      const newItem: StickerItem = {
+        id: `stk-${Date.now()}`,
+        name: `sticker_${String(idx).padStart(2, "0")}.webp`,
+        previewDataUrl: webpBuilt.url,
+        blob: webpBuilt.blob,
+        sizeBytes: webpBuilt.bytes,
+        isAnimated: true,
+        companionVideoUrl: companionVideo?.url,
+        companionVideoBlob: companionVideo?.blob,
+        companionVideoName: companionVideo?.name,
+        companionVideoBytes: companionVideo?.bytes,
+      };
+
+      const updated = [...pack, newItem];
+      setPack(updated);
+      await savePersistedStickerPack({
+        packName,
+        stickers: updated,
+      });
+      setHasUnsavedChanges(false);
       setWaNotice(
         companionVideo
           ? `Ditambahkan ke paket: Animated WebP (${formatBytes(webpBuilt.bytes)}) + video bersuara.`
-          : `Stiker Animated WebP (${formatBytes(webpBuilt.bytes)}) ditambahkan ke paket.`
+          : `Stiker Animated WebP (${formatBytes(webpBuilt.bytes)}) ditambahkan ke paket aplikasi.`
       );
+      return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menambahkan stiker animasi ke paket.");
+      setError(err instanceof Error ? err.message : "Gagal menambahkan stiker ke paket aplikasi.");
+      return false;
     } finally {
       setExportingMode(null);
       setExportProgress(0);
+    }
+  }, [
+    sourceKind,
+    stickerPreviewUrl,
+    stickerBlob,
+    stickerBytes,
+    pack,
+    packName,
+    ensureAnimatedWebpBuilt,
+    muteAudio,
+    media?.dataUrl,
+    trimStartSec,
+    trimEndSec,
+    volume,
+    animatedStyle,
+    videoFormat,
+  ]);
+
+  const handleDeleteStickerFromPack = useCallback(
+    async (id: string) => {
+      try {
+        const updated = await removeStickerFromPersistedPack(id);
+        setPack(updated);
+      } catch {
+        setPack((p) => p.filter((x) => x.id !== id));
+      }
+    },
+    []
+  );
+
+  const handlePackNameChange = useCallback(
+    (newName: string) => {
+      setPackName(newName);
+      void savePersistedStickerPack({
+        packName: newName,
+        stickers: pack,
+      });
+    },
+    [pack]
+  );
+
+  const handleClearPack = useCallback(async () => {
+    await clearPersistedStickerPack();
+    setPack([]);
+  }, []);
+
+  const handleSaveBeforeExit = useCallback(async (): Promise<boolean> => {
+    // When prompted to save before exit, simply save current active sticker to persistent app pack!
+    return await handleAddToPack();
+  }, [handleAddToPack]);
+
+  const handleDiscard = useCallback(() => {
+    // Discard only resets active media/edits without touching the persistent pack!
+    setCutoutSource(null);
+    setDecodedGif(null);
+    setAnimatedWebpInfo(null);
+    setTopText("");
+    setBottomText("");
+    setStrokeWidth(14);
+    setPadding(24);
+    setHasUnsavedChanges(false);
+    onMediaChange(null);
+  }, [onMediaChange]);
+
+  // Only prompt exit confirmation if active canvas has unsaved changes that haven't been added to the pack!
+  const isDirty = Boolean(media && hasUnsavedChanges);
+
+  useEffect(() => {
+    if (!registerExitGuard) return;
+    registerExitGuard(
+      isDirty
+        ? {
+            isDirty: true,
+            editorName: "Studio Stiker WA",
+            title: "Simpan ke Paket Stiker?",
+            description: `Desain stiker untuk "${media?.name || "media"}" belum disimpan ke paket aplikasi.`,
+            saveLabel: "Simpan ke Paket",
+            discardLabel: "Buang",
+            onSave: handleSaveBeforeExit,
+            onDiscard: handleDiscard,
+          }
+        : null
+    );
+    return () => registerExitGuard(null);
+  }, [registerExitGuard, isDirty, media?.name, handleSaveBeforeExit, handleDiscard]);
+
+  const handleAiStickerCutout = async () => {
+    if (sourceKind !== "photo" || !media) return;
+    setAiLoading(true);
+    setError(null);
+    try {
+      const res = await requestAiImageEdit({
+        mode: "wa-sticker",
+        imageBase64: media.dataUrl,
+        mimeType: media.mimeType,
+      });
+      const alpha = await matteWhiteBackdropToAlpha(res.imageDataUrl);
+      setCutoutSource(alpha);
+      setAutoCutout(true);
+      setHasUnsavedChanges(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Pemotongan stiker AI gagal.");
+    } finally {
+      setAiLoading(false);
     }
   };
 
   const handleAddToWhatsApp = async () => {
     setError(null);
     setWaNotice(null);
+
+    const validation = validateWhatsAppPackRequirements(pack, packName);
+    if (!validation.valid) {
+      setError(validation.message || "Paket stiker belum memenuhi syarat WhatsApp.");
+      return;
+    }
+
     setWaLoading(true);
     try {
-      let sourceDataUrls: string[] = [];
-      let sampleBytes = stickerBytes;
+      const isPackAnimated = pack.some((p) => p.isAnimated);
+      const preparedStickers = await Promise.all(
+        pack.map(async (item) => {
+          let dataUrl = item.previewDataUrl;
+          if (!dataUrl || !dataUrl.startsWith("data:")) {
+            dataUrl = await blobToDataUrl(item.blob);
+          }
+          return {
+            base64Webp: dataUrl,
+            emojis: ["😄", "✨"],
+          };
+        })
+      );
 
-      if (pack.length > 0) {
-        sourceDataUrls = pack.map((item) => item.previewDataUrl);
-        sampleBytes = pack[0].sizeBytes;
-      } else if (sourceKind === "photo") {
-        if (stickerPreviewUrl) sourceDataUrls = [stickerPreviewUrl];
-      } else {
-        const built = await ensureAnimatedWebpBuilt();
-        if (built) {
-          sourceDataUrls = [built.url];
-          sampleBytes = built.bytes;
-        }
-      }
-
-      if (sourceDataUrls.length === 0) {
-        setError("Stiker masih diproses, coba sebentar lagi.");
-        return;
-      }
-
-      const paddedUrls = [...sourceDataUrls];
-      let padIdx = 0;
-      while (paddedUrls.length < 3) {
-        paddedUrls.push(sourceDataUrls[padIdx % sourceDataUrls.length]);
-        padIdx++;
-      }
-
-      const trayBase64Png = await renderWaTrayIcon(paddedUrls[0]);
+      const trayBase64Png = await renderWaTrayIcon(preparedStickers[0].base64Webp);
       const res = await addWhatsAppStickerPack({
         packName: packName.trim() || "Atelier Frame Stickers",
         publisher: "Atelier Frame",
         trayBase64Png,
-        stickers: paddedUrls.slice(0, 30).map((url) => ({
-          base64Webp: url,
-          emojis: ["😄", "✨"],
-        })),
+        stickers: preparedStickers,
+        animated: isPackAnimated,
       });
 
-      setWaNotice(
-        `Membuka WhatsApp untuk menambahkan ${res.stickerCount} stiker ke paket "${res.packName}".`
-      );
-      setHasUnsavedChanges(false);
+      if (res.deliveryMethod === "native_intent") {
+        setWaNotice(
+          `Membuka WhatsApp untuk menambahkan ${res.stickerCount} stiker ke paket "${res.packName}". Ketuk "Tambah" / "Add" pada dialog WhatsApp.`
+        );
+      } else if (res.deliveryMethod === "web_share") {
+        setWaNotice(
+          `Membuka dialog berbagi untuk paket "${res.packName}". Pilih WhatsApp untuk mengirim atau memasang paket stiker.`
+        );
+      } else {
+        setWaNotice(
+          `Paket stiker "${res.packName}.wastickers" (${res.stickerCount} stiker) berhasil diunduh. Buka berkas ini di aplikasi pembuka stiker untuk memasangnya ke WhatsApp.`
+        );
+      }
+
       onExportComplete({
         id: `job-${Date.now()}`,
         toolId: "wa-sticker",
-        toolName: "WA Sticker Direct",
+        toolName: "WA Sticker Pack",
         fileName: `${(packName.trim() || "atelier_stickers").replace(/\s+/g, "_")}.wastickers`,
-        mimeType: "image/webp",
-        originalBytes: media.sizeBytes,
-        outputBytes: sampleBytes,
-        dataUrl: paddedUrls[0],
+        mimeType: "application/octet-stream",
+        originalBytes: pack.reduce((s, p) => s + p.sizeBytes, 0),
+        outputBytes: pack.reduce((s, p) => s + p.sizeBytes, 0),
+        dataUrl: preparedStickers[0].base64Webp,
         createdAt: Date.now(),
       });
     } catch (err) {
@@ -904,6 +1015,134 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
 
   const selectedSegDur = Math.max(0.2, trimEndSec - trimStartSec);
   const busyExport = exportingMode !== null || waLoading;
+  const packValidation = validateWhatsAppPackRequirements(pack, packName);
+
+  // If no active media is loaded, show DropPrompt along with the Persistent Pack Manager below
+  if (!media) {
+    return (
+      <div className="flex-1 flex flex-col min-h-0 overflow-y-auto studio-dot-grid p-4 sm:p-6 space-y-6">
+        <MediaDropPrompt
+          mode="sticker"
+          title="Pembuat Stiker WhatsApp (Foto, GIF & Video)"
+          description="Buat stiker WebP 512×512 statis maupun animasi (otomatis ≤ 500 KB), potong durasi GIF/video, atur suara, tambah teks, dan ekspor klip video bersuara siap chat."
+          onMediaLoaded={onMediaChange}
+        />
+
+        {/* Persistent Pack Section on Zero-State */}
+        {pack.length > 0 && (
+          <div className="w-full max-w-2xl mx-auto rounded-xl border border-[#2A2E35] bg-[#181A1E] p-4 sm:p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between gap-2 border-b border-[#2A2E35] pb-3">
+              <div>
+                <h3 className="text-sm font-semibold text-[#F2F0EB]">
+                  Paket Stiker Tersimpan di Aplikasi ({pack.length})
+                </h3>
+                <p className="text-xs text-[#8E939E]">
+                  Stiker tersimpan permanen di aplikasi tanpa perlu mengekspor ZIP dahulu.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleClearPack()}
+                className="text-xs text-[#8E939E] hover:text-[#DC3E3E] flex items-center gap-1 shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Kosongkan
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="zero-pack-name" className="block text-[11px] text-[#8E939E]">
+                Nama Paket Stiker WhatsApp
+              </label>
+              <input
+                id="zero-pack-name"
+                type="text"
+                value={packName}
+                onChange={(e) => handlePackNameChange(e.target.value)}
+                placeholder="Atelier Frame Stickers"
+                className="w-full min-h-[38px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB] focus:outline-none focus:border-[#2E9E66]"
+              />
+            </div>
+
+            {/* Sticker Grid */}
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+              {pack.map((item, idx) => (
+                <div
+                  key={item.id}
+                  className="relative group aspect-square rounded-lg bg-[#111214] border border-[#2A2E35] p-1 flex flex-col justify-between"
+                  title={`${item.name} · ${formatBytes(item.sizeBytes)}${
+                    item.companionVideoName ? " + Video Bersuara" : ""
+                  }`}
+                >
+                  <div className="flex-1 min-h-0 flex items-center justify-center">
+                    <img
+                      src={item.previewDataUrl}
+                      alt={item.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+                  <div className="shrink-0 pt-0.5 text-[9px] font-mono-tabular text-[#8E939E] truncate text-center leading-none">
+                    #{idx + 1} {item.companionVideoName ? "Anim+Suara" : item.isAnimated ? "Anim" : "Foto"}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteStickerFromPack(item.id)}
+                    aria-label="Hapus stiker dari paket"
+                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#111214] border border-[#2A2E35] text-[#8E939E] hover:text-[#DC3E3E] flex items-center justify-center opacity-80 group-hover:opacity-100"
+                  >
+                    <Trash2 className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {error && (
+              <div className="p-2.5 rounded-lg bg-[#DC3E3E]/15 border border-[#DC3E3E]/40 text-xs text-[#F2F0EB] flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-[#DC3E3E] shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+            )}
+            {waNotice && (
+              <div className="p-2.5 rounded-lg bg-[#2E9E66]/15 border border-[#2E9E66]/40 text-xs text-[#F2F0EB] flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[#2E9E66] shrink-0 mt-0.5" />
+                <span>{waNotice}</span>
+              </div>
+            )}
+
+            {/* Actions on Zero-State */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                disabled={busyExport}
+                onClick={() => void handleAddToWhatsApp()}
+                className={`min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-colors ${
+                  packValidation.valid
+                    ? "bg-[#2E9E66] hover:bg-[#268756] text-[#111214]"
+                    : "bg-[#202328] hover:bg-[#2A2E35] text-[#8E939E] border border-[#2A2E35]"
+                }`}
+              >
+                {waLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                {packValidation.valid
+                  ? `Tambah ke WhatsApp (${pack.length} Stiker)`
+                  : `Tambah ke WhatsApp (${pack.length}/3 Stiker)`}
+              </button>
+
+              <button
+                type="button"
+                disabled={busyExport}
+                onClick={() => void handleExportPackZip()}
+                className="min-h-[44px] rounded-xl bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <Package className="w-4 h-4 text-[#E85D2A]" />
+                Ekspor ZIP ({pack.length})
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="flex-1 flex flex-col lg:flex-row min-h-0">
@@ -1030,7 +1269,7 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
             >
               <div
                 className={`max-w-[82%] rounded-xl px-3 py-2 text-xs ${
-                  chatTheme === "dark" ? "bg-[#202C33] text-[#E9EDEF]" : "bg-white text-[#111B21]"
+                  chatTheme === "dark" ? "bg-[#202328] text-[#E9EDEF]" : "bg-white text-[#111B21]"
                 }`}
               >
                 {sourceKind === "video"
@@ -1452,14 +1691,15 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
         </div>
 
         {error && (
-          <div className="p-2.5 rounded-lg bg-[#DC3E3E]/15 border border-[#DC3E3E]/40 text-xs text-[#F2F0EB]">
-            {error}
+          <div className="p-3 rounded-lg bg-[#DC3E3E]/15 border border-[#DC3E3E]/40 text-xs text-[#F2F0EB] flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-[#DC3E3E] shrink-0 mt-0.5" />
+            <span className="leading-relaxed">{error}</span>
           </div>
         )}
         {waNotice && (
-          <div className="p-2.5 rounded-lg bg-[#2E9E66]/15 border border-[#2E9E66]/40 text-xs text-[#F2F0EB] flex items-start gap-2">
+          <div className="p-3 rounded-lg bg-[#2E9E66]/15 border border-[#2E9E66]/40 text-xs text-[#F2F0EB] flex items-start gap-2">
             <CheckCircle2 className="w-4 h-4 text-[#2E9E66] shrink-0 mt-0.5" />
-            <span>{waNotice}</span>
+            <span className="leading-relaxed">{waNotice}</span>
           </div>
         )}
 
@@ -1486,7 +1726,7 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
           </div>
         )}
 
-        {/* Actions */}
+        {/* Actions & WhatsApp Export */}
         <div className="space-y-2.5 border-t border-[#2A2E35] pt-3">
           <div className="space-y-1.5">
             <label htmlFor="wa-pack-name" className="block text-[11px] text-[#8E939E]">
@@ -1496,35 +1736,43 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
               id="wa-pack-name"
               type="text"
               value={packName}
-              onChange={(e) => setPackName(e.target.value)}
+              onChange={(e) => handlePackNameChange(e.target.value)}
               placeholder="Atelier Frame Stickers"
               className="w-full min-h-[38px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB] focus:outline-none focus:border-[#2E9E66]"
             />
           </div>
 
+          {/* WhatsApp Export Button */}
           <button
             type="button"
-            disabled={busyExport || (sourceKind === "photo" && !stickerPreviewUrl && pack.length === 0)}
+            disabled={busyExport}
             onClick={() => void handleAddToWhatsApp()}
-            className="w-full min-h-[46px] px-4 rounded-xl bg-[#2E9E66] hover:bg-[#268756] disabled:opacity-50 text-[#111214] text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-colors"
+            className={`w-full min-h-[46px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-colors ${
+              packValidation.valid
+                ? "bg-[#2E9E66] hover:bg-[#268756] text-[#111214]"
+                : "bg-[#202328] hover:bg-[#2A2E35] text-[#8E939E] border border-[#2A2E35]"
+            }`}
           >
             {waLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            {waLoading ? "Menyiapkan Paket WA..." : "Tambah ke WhatsApp"}
+            {packValidation.valid
+              ? `Tambah ke WhatsApp (${pack.length} Stiker)`
+              : `Tambah ke WhatsApp (${pack.length}/3 Stiker)`}
           </button>
 
-          <p className="text-[11px] text-[#8E939E] leading-relaxed">
-            {pack.length === 0
-              ? "1 stiker aktif otomatis digenapkan ke 3 agar bisa langsung masuk ke koleksi WhatsApp."
-              : pack.length < 3
-                ? `${pack.length} stiker di paket akan otomatis digenapkan ke 3 untuk syarat WhatsApp.`
-                : `${pack.length} stiker siap ditambahkan langsung ke WhatsApp.`}
-          </p>
+          {!packValidation.valid && (
+            <p className="text-[11px] text-[#8E939E] leading-relaxed">
+              {pack.length === 0
+                ? "Paket stiker masih kosong. Ketuk 'Tambah ke Paket' di bawah untuk menyimpan stiker ke aplikasi."
+                : `Paket saat ini berisi ${pack.length} stiker. WhatsApp memerlukan minimal 3 stiker agar paket dapat ditambahkan.`}
+            </p>
+          )}
 
+          {/* Add to Pack & Direct Single Export */}
           {sourceKind === "photo" ? (
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                disabled={busyExport}
+                disabled={busyExport || !stickerPreviewUrl}
                 onClick={() => void handleAddToPack()}
                 className="min-h-[44px] rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
@@ -1533,7 +1781,7 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
               </button>
               <button
                 type="button"
-                disabled={busyExport}
+                disabled={busyExport || !stickerPreviewUrl}
                 onClick={() => void handleExportStaticSingle()}
                 className="min-h-[44px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
@@ -1609,11 +1857,12 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
             </div>
           )}
 
+          {/* Persistent Sticker Pack Preview List */}
           {pack.length > 0 && (
             <div className="border-t border-[#2A2E35] pt-3 space-y-2.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-[#F2F0EB]">
-                  Paket Stiker ({pack.length})
+                  Paket Tersimpan ({pack.length})
                 </span>
                 <button
                   type="button"
@@ -1626,10 +1875,10 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
                 </button>
               </div>
               <div className="grid grid-cols-4 gap-1.5">
-                {pack.map((item) => (
+                {pack.map((item, idx) => (
                   <div
                     key={item.id}
-                    className="relative group aspect-square rounded bg-[#111214] border border-[#2A2E35] p-1 flex flex-col"
+                    className="relative group aspect-square rounded bg-[#111214] border border-[#2A2E35] p-1 flex flex-col justify-between"
                     title={`${item.name} · ${formatBytes(item.sizeBytes)}${
                       item.companionVideoName ? " + Video Bersuara" : ""
                     }`}
@@ -1642,18 +1891,16 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
                         className="w-full h-full object-contain"
                       />
                     </div>
-                    {(item.isAnimated || item.companionVideoName) && (
-                      <div className="shrink-0 pt-0.5 text-[9px] font-mono-tabular text-[#8E939E] truncate text-center leading-none">
-                        {item.companionVideoName ? "Anim+Suara" : "Anim"}
-                      </div>
-                    )}
+                    <div className="shrink-0 pt-0.5 text-[9px] font-mono-tabular text-[#8E939E] truncate text-center leading-none">
+                      #{idx + 1} {item.companionVideoName ? "Anim+Suara" : item.isAnimated ? "Anim" : "Foto"}
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setPack((p) => p.filter((x) => x.id !== item.id))}
-                      aria-label="Hapus stiker"
-                      className="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-[#111214] border border-[#2A2E35] text-[#8E939E] hover:text-[#DC3E3E] flex items-center justify-center"
+                      onClick={() => void handleDeleteStickerFromPack(item.id)}
+                      aria-label="Hapus stiker dari paket"
+                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#111214] border border-[#2A2E35] text-[#8E939E] hover:text-[#DC3E3E] flex items-center justify-center"
                     >
-                      <Trash2 className="w-3 h-3" />
+                      <Trash2 className="w-2.5 h-2.5" />
                     </button>
                   </div>
                 ))}

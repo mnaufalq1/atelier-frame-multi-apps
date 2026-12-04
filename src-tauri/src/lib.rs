@@ -775,6 +775,7 @@ async fn add_whatsapp_sticker_pack(
     publisher: String,
     tray_base64_png: String,
     stickers: Vec<StickerPackInputItem>,
+    animated: Option<bool>,
 ) -> Result<WhatsAppStickerPackResult, String> {
     #[cfg(target_os = "android")]
     {
@@ -793,6 +794,7 @@ async fn add_whatsapp_sticker_pack(
                     publisher,
                     tray_base64_png,
                     stickers: mapped,
+                    animated,
                 },
             )
         })

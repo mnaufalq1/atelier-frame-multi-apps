@@ -130,6 +130,7 @@ pub struct AddWhatsAppStickerPackRequest {
     pub publisher: String,
     pub tray_base64_png: String,
     pub stickers: Vec<StickerPayloadItem>,
+    pub animated: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

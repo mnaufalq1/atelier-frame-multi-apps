@@ -1,3 +1,4 @@
+import JSZip from "jszip";
 import {
   AiAnalysisResult,
   ExportJob,
@@ -1085,6 +1086,31 @@ export interface WhatsAppStickerPackResult {
   packId: string;
   packName: string;
   stickerCount: number;
+  deliveryMethod?: "native_intent" | "web_share" | "file_download";
+}
+
+export async function generateWastickersBlob(params: {
+  packName: string;
+  publisher?: string;
+  trayBase64Png: string;
+  stickers: Array<{ base64Webp: string; emojis: string[] }>;
+}): Promise<Blob> {
+  const zip = new JSZip();
+  const title = params.packName.trim() || "Atelier Frame Stickers";
+  const author = (params.publisher || "Atelier Frame").trim() || "Atelier Frame";
+
+  zip.file("title.txt", title);
+  zip.file("author.txt", author);
+
+  const cleanTray = params.trayBase64Png.replace(/^data:[^;]+;base64,/, "");
+  zip.file("tray.png", cleanTray, { base64: true });
+
+  params.stickers.forEach((s, idx) => {
+    const cleanWebp = s.base64Webp.replace(/^data:[^;]+;base64,/, "");
+    zip.file(`${idx + 1}.webp`, cleanWebp, { base64: true });
+  });
+
+  return await zip.generateAsync({ type: "blob" });
 }
 
 export async function addWhatsAppStickerPack(params: {
@@ -1092,17 +1118,77 @@ export async function addWhatsAppStickerPack(params: {
   publisher?: string;
   trayBase64Png: string;
   stickers: Array<{ base64Webp: string; emojis: string[] }>;
+  animated?: boolean;
 }): Promise<WhatsAppStickerPackResult> {
-  if (!isTauriRuntime()) {
-    throw new Error(
-      "Impor stiker 1-klik ke WhatsApp berjalan langsung di aplikasi Android (APK). Di browser/desktop, silakan simpan WebP atau ekspor ZIP."
-    );
+  if (isTauriRuntime()) {
+    try {
+      const res = await invokeTauri<WhatsAppStickerPackResult>("add_whatsapp_sticker_pack", {
+        packName: params.packName,
+        publisher: params.publisher || "Atelier Frame",
+        trayBase64Png: params.trayBase64Png,
+        stickers: params.stickers,
+        animated: params.animated,
+      });
+      return {
+        ...res,
+        deliveryMethod: "native_intent",
+      };
+    } catch (err) {
+      const msg = extractErrorText(err);
+      if (msg.includes("tidak ditemukan")) {
+        // Fall back to .wastickers export if WhatsApp app is not found on device
+        const wastickersBlob = await generateWastickersBlob(params);
+        const safeName = (params.packName.trim() || "atelier_stickers").replace(/\s+/g, "_");
+        const fileName = `${safeName}.wastickers`;
+        const url = URL.createObjectURL(wastickersBlob);
+        await triggerFileDownload(url, fileName);
+        return {
+          launched: false,
+          packId: `pack_${Date.now()}`,
+          packName: params.packName,
+          stickerCount: params.stickers.length,
+          deliveryMethod: "file_download",
+        };
+      }
+      throw new Error(`Gagal mengirim stiker ke WhatsApp: ${msg}`);
+    }
   }
-  return await invokeTauri<WhatsAppStickerPackResult>("add_whatsapp_sticker_pack", {
+
+  // Browser / Desktop Web fallback: build standard .wastickers package
+  const wastickersBlob = await generateWastickersBlob(params);
+  const safeName = (params.packName.trim() || "atelier_stickers").replace(/\s+/g, "_");
+  const fileName = `${safeName}.wastickers`;
+
+  if (typeof navigator !== "undefined" && typeof File !== "undefined") {
+    try {
+      const shareFile = new File([wastickersBlob], fileName, { type: "application/octet-stream" });
+      if (navigator.canShare && navigator.canShare({ files: [shareFile] })) {
+        await navigator.share({
+          files: [shareFile],
+          title: params.packName,
+          text: `Paket stiker ${params.packName} untuk WhatsApp`,
+        });
+        return {
+          launched: true,
+          packId: `share_${Date.now()}`,
+          packName: params.packName,
+          stickerCount: params.stickers.length,
+          deliveryMethod: "web_share",
+        };
+      }
+    } catch {
+      // User cancelled share dialog or platform rejected share; fall through to direct download
+    }
+  }
+
+  const url = URL.createObjectURL(wastickersBlob);
+  await triggerFileDownload(url, fileName);
+  return {
+    launched: true,
+    packId: `browser_${Date.now()}`,
     packName: params.packName,
-    publisher: params.publisher || "Atelier Frame",
-    trayBase64Png: params.trayBase64Png,
-    stickers: params.stickers,
-  });
+    stickerCount: params.stickers.length,
+    deliveryMethod: "file_download",
+  };
 }
 

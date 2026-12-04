@@ -24,6 +24,7 @@ data class StoredStickerPack(
     val publisher: String,
     val trayImageFile: String,
     val imageDataVersion: String,
+    val isAnimated: Boolean = false,
     val stickers: List<StoredStickerEntry>
 )
 
@@ -49,6 +50,7 @@ object WhatsAppStickerStore {
                     val obj = arr.optJSONObject(i) ?: continue
                     val id = obj.optString("identifier").trim()
                     if (id.isEmpty()) continue
+                    val isAnimated = obj.optBoolean("isAnimated", false)
                     val stickersArr = obj.optJSONArray("stickers") ?: JSONArray()
                     val stickers = buildList {
                         for (j in 0 until stickersArr.length()) {
@@ -75,6 +77,7 @@ object WhatsAppStickerStore {
                                 publisher = obj.optString("publisher", "Atelier Frame").ifBlank { "Atelier Frame" },
                                 trayImageFile = obj.optString("trayImageFile", "tray.png").ifBlank { "tray.png" },
                                 imageDataVersion = obj.optString("imageDataVersion", "1").ifBlank { "1" },
+                                isAnimated = isAnimated,
                                 stickers = stickers
                             )
                         )
@@ -91,6 +94,7 @@ object WhatsAppStickerStore {
         name: String,
         publisher: String,
         trayBytes: ByteArray,
+        isAnimated: Boolean,
         stickers: List<Pair<ByteArray, List<String>>>
     ): StoredStickerPack {
         val cleanId = identifier.replace(Regex("[^a-zA-Z0-9_-]"), "_")
@@ -121,6 +125,7 @@ object WhatsAppStickerStore {
             publisher = publisher.ifBlank { "Atelier Frame" },
             trayImageFile = trayFileName,
             imageDataVersion = System.currentTimeMillis().toString(),
+            isAnimated = isAnimated,
             stickers = storedEntries
         )
 
@@ -148,6 +153,7 @@ object WhatsAppStickerStore {
                 put("publisher", p.publisher)
                 put("trayImageFile", p.trayImageFile)
                 put("imageDataVersion", p.imageDataVersion)
+                put("isAnimated", p.isAnimated)
                 put("stickers", sArr)
             })
         }
@@ -254,7 +260,7 @@ class WhatsAppStickerContentProvider : ContentProvider() {
                     "",
                     pack.imageDataVersion,
                     1,
-                    0
+                    if (pack.isAnimated) 1 else 0
                 )
             )
         }
@@ -286,7 +292,7 @@ class WhatsAppStickerContentProvider : ContentProvider() {
         val fileName = segments[segments.size - 1]
         val assetFile = WhatsAppStickerStore.getAssetFile(ctx, packId, fileName) ?: return null
         val pfd = ParcelFileDescriptor.open(assetFile, ParcelFileDescriptor.MODE_READ_ONLY)
-        return AssetFileDescriptor(pfd, 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+        return AssetFileDescriptor(pfd, 0, assetFile.length())
     }
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? {
