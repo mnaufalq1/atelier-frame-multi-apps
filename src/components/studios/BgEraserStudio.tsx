@@ -25,13 +25,15 @@ import {
   renderBgEraserLocal,
 } from "../../services/imageEngine";
 import { formatBytes, requestAiImageEdit, triggerFileDownload } from "../../services/runtimeBridge";
-import { ExportJob, ToolId, WorkspaceMedia } from "../../types/studio";
+import { ExportJob, EditorExitGuard, ToolId, WorkspaceMedia } from "../../types/studio";
 
 interface BgEraserStudioProps {
   media: WorkspaceMedia | null;
   onMediaChange: (m: WorkspaceMedia | null) => void;
   onExportComplete: (job: ExportJob) => void;
   onSendToTool: (tool: ToolId, m: WorkspaceMedia) => void;
+  registerExitGuard?: (guard: EditorExitGuard | null) => void;
+  confirmIfDirty?: (action: () => void) => void;
 }
 
 type StageMode = "compare" | "manual";
@@ -42,6 +44,8 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
   onMediaChange,
   onExportComplete,
   onSendToTool,
+  registerExitGuard,
+  confirmIfDirty,
 }) => {
   const [stageMode, setStageMode] = useState<StageMode>("compare");
   const [manualTool, setManualTool] = useState<ManualTool>("erase");
@@ -68,6 +72,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
   const [neuralProgress, setNeuralProgress] = useState<{ pct: number; label: string } | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
   // Canvas & History refs for manual brush/restore/wand
   const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -171,6 +176,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
     setNeuralProgress(null);
     setCutoutSourceLabel("matte");
     setStageMode("compare");
+    setHasUnsavedChanges(false);
 
     void (async () => {
       try {
@@ -259,6 +265,64 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [stageMode, handleUndo, handleRedo]);
 
+  const handleExport = useCallback(async (): Promise<boolean> => {
+    if (!media || media.kind !== "image") return false;
+    const out = backdrop === "transparent" ? cutoutUrl || previewUrl : previewUrl || cutoutUrl;
+    if (!out) return false;
+    const base = media.name.replace(/\.[^/.]+$/, "");
+    const fileName = `${base}_cutout.png`;
+    await triggerFileDownload(out, fileName);
+    onExportComplete({
+      id: `job-${Date.now()}`,
+      toolId: "bg-eraser",
+      toolName: "Background Eraser",
+      fileName,
+      mimeType: "image/png",
+      originalBytes: media.sizeBytes,
+      outputBytes: outBytes || media.sizeBytes,
+      dataUrl: out,
+      createdAt: Date.now(),
+    });
+    setHasUnsavedChanges(false);
+    return true;
+  }, [backdrop, cutoutUrl, media, onExportComplete, outBytes, previewUrl]);
+
+  const handleDiscard = useCallback(() => {
+    setTolerance(22);
+    setFeather(2);
+    setEdgeContrast(45);
+    setBackdrop("transparent");
+    setCutoutSourceLabel("matte");
+    setHasUnsavedChanges(false);
+    onMediaChange(null);
+  }, [onMediaChange]);
+
+  const isDirty = Boolean(
+    media &&
+      media.kind === "image" &&
+      (hasUnsavedChanges || historyMeta.len > 1) &&
+      (previewUrl || cutoutUrl)
+  );
+
+  useEffect(() => {
+    if (!registerExitGuard) return;
+    registerExitGuard(
+      isDirty
+        ? {
+            isDirty: true,
+            editorName: "Penghapus Latar",
+            title: "Simpan atau Buang Potongan Latar?",
+            description: `Hasil hapus latar untuk "${media?.name || "foto"}" belum disimpan.`,
+            saveLabel: "Simpan PNG",
+            discardLabel: "Buang Perubahan",
+            onSave: handleExport,
+            onDiscard: handleDiscard,
+          }
+        : null
+    );
+    return () => registerExitGuard(null);
+  }, [registerExitGuard, isDirty, media?.name, handleExport, handleDiscard]);
+
   if (!media || media.kind !== "image") {
     return (
       <MediaDropPrompt
@@ -283,6 +347,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
       const comp = await compositeBackdropOverCutout(res.cutoutPngDataUrl, backdrop, customColor);
       setPreviewUrl(comp.dataUrl);
       setOutBytes(comp.estimatedBytes);
+      setHasUnsavedChanges(true);
       await loadCutoutIntoBuffers(media.dataUrl, res.cutoutPngDataUrl, true);
     } catch (err) {
       setError(
@@ -310,6 +375,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
       const comp = await compositeBackdropOverCutout(alphaPng, backdrop, customColor);
       setPreviewUrl(comp.dataUrl);
       setOutBytes(comp.estimatedBytes);
+      setHasUnsavedChanges(true);
       await loadCutoutIntoBuffers(media.dataUrl, alphaPng, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Pemotongan AI gagal.");
@@ -332,6 +398,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
       setCutoutUrl(res.cutoutPngDataUrl);
       setPreviewUrl(res.dataUrl);
       setOutBytes(res.estimatedBytes);
+      setHasUnsavedChanges(true);
       await loadCutoutIntoBuffers(media.dataUrl, res.cutoutPngDataUrl, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Pemotongan tepi lokal gagal.");
@@ -492,28 +559,10 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
     if (work) {
       const snap = work.getContext("2d")!.getImageData(0, 0, work.width, work.height);
       setCutoutSourceLabel("manual");
+      setHasUnsavedChanges(true);
       pushSnapshot(snap);
       void commitWorkCanvasToUrls();
     }
-  };
-
-  const handleExport = () => {
-    const out = backdrop === "transparent" ? cutoutUrl || previewUrl : previewUrl || cutoutUrl;
-    if (!out) return;
-    const base = media.name.replace(/\.[^/.]+$/, "");
-    const fileName = `${base}_cutout.png`;
-    triggerFileDownload(out, fileName);
-    onExportComplete({
-      id: `job-${Date.now()}`,
-      toolId: "bg-eraser",
-      toolName: "Background Eraser",
-      fileName,
-      mimeType: "image/png",
-      originalBytes: media.sizeBytes,
-      outputBytes: outBytes || media.sizeBytes,
-      dataUrl: out,
-      createdAt: Date.now(),
-    });
   };
 
   const sourceTagText =
@@ -715,7 +764,9 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => onMediaChange(null)}
+            onClick={() =>
+              confirmIfDirty ? confirmIfDirty(() => onMediaChange(null)) : onMediaChange(null)
+            }
             className="min-h-[40px] px-3 rounded-md border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -936,7 +987,10 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
               <button
                 key={b.id}
                 type="button"
-                onClick={() => setBackdrop(b.id)}
+                onClick={() => {
+                  setBackdrop(b.id);
+                  setHasUnsavedChanges(true);
+                }}
                 className={`min-h-[40px] rounded-md border text-[11px] font-medium whitespace-nowrap ${
                   backdrop === b.id
                     ? "border-[#E85D2A] bg-[#E85D2A]/20 text-[#F2F0EB]"
@@ -951,7 +1005,10 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
             <input
               type="color"
               value={customColor}
-              onChange={(e) => setCustomColor(e.target.value)}
+              onChange={(e) => {
+                setCustomColor(e.target.value);
+                setHasUnsavedChanges(true);
+              }}
               className="w-full h-9 rounded bg-[#111214] border border-[#2A2E35] cursor-pointer"
             />
           )}
@@ -980,7 +1037,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
         <button
           type="button"
           disabled={!previewUrl && !cutoutUrl}
-          onClick={handleExport}
+          onClick={() => void handleExport()}
           className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2 whitespace-nowrap"
         >
           <Download className="w-4 h-4" />

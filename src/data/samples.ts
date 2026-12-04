@@ -44,9 +44,9 @@ export const STUDIO_TOOLS: StudioToolMeta[] = [
   {
     id: "wa-sticker",
     name: "Pembuat Stiker WA",
-    shortDesc: "Stiker 512×512 dengan garis tepi, teks & langsung ke WhatsApp",
+    shortDesc: "Stiker foto, GIF animasi & klip video bersuara 512×512 siap WhatsApp",
     category: "photo",
-    accepts: "image/*",
+    accepts: "image/*,video/*,.gif",
     supportsPreview: true,
   },
   {

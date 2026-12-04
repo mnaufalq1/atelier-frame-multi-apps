@@ -1,16 +1,18 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Download, Wand2, Loader2, RefreshCw, ArrowRight } from "lucide-react";
 import { MediaDropPrompt } from "../MediaDropPrompt";
 import { SplitCompareCanvas } from "../SplitCompareCanvas";
 import { renderPhotoHdPreview } from "../../services/imageEngine";
 import { formatBytes, requestAiImageEdit, triggerFileDownload } from "../../services/runtimeBridge";
-import { ExportJob, ToolId, WorkspaceMedia } from "../../types/studio";
+import { EditorExitGuard, ExportJob, ToolId, WorkspaceMedia } from "../../types/studio";
 
 interface PhotoHdStudioProps {
   media: WorkspaceMedia | null;
   onMediaChange: (m: WorkspaceMedia | null) => void;
   onExportComplete: (job: ExportJob) => void;
   onSendToTool: (tool: ToolId, m: WorkspaceMedia) => void;
+  registerExitGuard?: (guard: EditorExitGuard | null) => void;
+  confirmIfDirty?: (action: () => void) => void;
 }
 
 export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
@@ -18,6 +20,8 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
   onMediaChange,
   onExportComplete,
   onSendToTool,
+  registerExitGuard,
+  confirmIfDirty,
 }) => {
   const [scale, setScale] = useState<1 | 2 | 4>(2);
   const [sharpness, setSharpness] = useState(38);
@@ -30,10 +34,12 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
   const [rendering, setRendering] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
   useEffect(() => {
     setAiUrl(null);
     setError(null);
+    setHasUnsavedChanges(false);
   }, [media?.id]);
 
   useEffect(() => {
@@ -68,6 +74,59 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
     };
   }, [media, scale, sharpness, denoise, clarity, aiUrl]);
 
+  const handleExport = useCallback(async (): Promise<boolean> => {
+    if (!media || media.kind !== "image") return false;
+    const finalUrl = aiUrl || previewUrl;
+    if (!finalUrl) return false;
+    const base = media.name.replace(/\.[^/.]+$/, "");
+    const fileName = `${base}_${scale}x_hd.png`;
+    await triggerFileDownload(finalUrl, fileName);
+    onExportComplete({
+      id: `job-${Date.now()}`,
+      toolId: "photo-hd",
+      toolName: "Photo HD",
+      fileName,
+      mimeType: "image/png",
+      originalBytes: media.sizeBytes,
+      outputBytes: outDims.bytes || media.sizeBytes,
+      dataUrl: finalUrl,
+      createdAt: Date.now(),
+    });
+    setHasUnsavedChanges(false);
+    return true;
+  }, [aiUrl, media, onExportComplete, outDims.bytes, previewUrl, scale]);
+
+  const handleDiscard = useCallback(() => {
+    setAiUrl(null);
+    setScale(2);
+    setSharpness(38);
+    setDenoise(18);
+    setClarity(16);
+    setHasUnsavedChanges(false);
+    onMediaChange(null);
+  }, [onMediaChange]);
+
+  const isDirty = Boolean(media && media.kind === "image" && hasUnsavedChanges && (aiUrl || previewUrl));
+
+  useEffect(() => {
+    if (!registerExitGuard) return;
+    registerExitGuard(
+      isDirty
+        ? {
+            isDirty: true,
+            editorName: "Foto HD",
+            title: "Simpan atau Buang Hasil Foto HD?",
+            description: `Peningkatan resolusi untuk "${media?.name || "foto"}" belum disimpan.`,
+            saveLabel: "Simpan PNG HD",
+            discardLabel: "Buang Perubahan",
+            onSave: handleExport,
+            onDiscard: handleDiscard,
+          }
+        : null
+    );
+    return () => registerExitGuard(null);
+  }, [registerExitGuard, isDirty, media?.name, handleExport, handleDiscard]);
+
   if (!media || media.kind !== "image") {
     return (
       <MediaDropPrompt
@@ -91,6 +150,7 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
       });
       setAiUrl(res.imageDataUrl);
       setPreviewUrl(res.imageDataUrl);
+      setHasUnsavedChanges(true);
       setOutDims({
         w: (media.width || 1024) * scale,
         h: (media.height || 1024) * scale,
@@ -101,25 +161,6 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
     } finally {
       setAiLoading(false);
     }
-  };
-
-  const handleExport = async () => {
-    const finalUrl = aiUrl || previewUrl;
-    if (!finalUrl) return;
-    const base = media.name.replace(/\.[^/.]+$/, "");
-    const fileName = `${base}_${scale}x_hd.png`;
-    triggerFileDownload(finalUrl, fileName);
-    onExportComplete({
-      id: `job-${Date.now()}`,
-      toolId: "photo-hd",
-      toolName: "Photo HD",
-      fileName,
-      mimeType: "image/png",
-      originalBytes: media.sizeBytes,
-      outputBytes: outDims.bytes || media.sizeBytes,
-      dataUrl: finalUrl,
-      createdAt: Date.now(),
-    });
   };
 
   const handleHandoff = (target: ToolId) => {
@@ -155,7 +196,9 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => onMediaChange(null)}
+            onClick={() =>
+              confirmIfDirty ? confirmIfDirty(() => onMediaChange(null)) : onMediaChange(null)
+            }
             className="min-h-[40px] px-3 rounded-md border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -174,6 +217,7 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
                 onClick={() => {
                   setAiUrl(null);
                   setScale(s);
+                  setHasUnsavedChanges(true);
                 }}
                 className={`min-h-[40px] rounded-md text-xs font-semibold font-mono-tabular transition-colors ${
                   scale === s && !aiUrl ? "bg-[#E85D2A] text-[#111214]" : "text-[#8E939E] hover:text-[#F2F0EB]"
@@ -200,6 +244,7 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
               onChange={(e) => {
                 setAiUrl(null);
                 setSharpness(Number(e.target.value));
+                setHasUnsavedChanges(true);
               }}
               className="w-full accent-[#E85D2A] h-9"
             />
@@ -218,6 +263,7 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
               onChange={(e) => {
                 setAiUrl(null);
                 setDenoise(Number(e.target.value));
+                setHasUnsavedChanges(true);
               }}
               className="w-full accent-[#E85D2A] h-9"
             />
@@ -236,6 +282,7 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
               onChange={(e) => {
                 setAiUrl(null);
                 setClarity(Number(e.target.value));
+                setHasUnsavedChanges(true);
               }}
               className="w-full accent-[#E85D2A] h-9"
             />

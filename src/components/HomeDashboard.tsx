@@ -54,82 +54,87 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-[1320px] w-full mx-auto space-y-6">
       {/* Ringkasan Studio */}
-      <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-[#2A2E35] pb-5">
-        <div className="space-y-2 max-w-2xl">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[#8E939E]">
-            <span className="inline-flex items-center gap-1.5 text-[#F2F0EB]">
-              <Laptop className="w-3.5 h-3.5 text-[#E85D2A]" />
-              Desktop
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1.5 text-[#F2F0EB]">
-              <Smartphone className="w-3.5 h-3.5 text-[#E85D2A]" />
-              Mobile
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>Siap Offline &amp; Online</span>
-          </div>
-          <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-[#F2F0EB]">
-            Studio Foto, Video &amp; Media
-          </h1>
-          <p className="text-sm text-[#8E939E] leading-relaxed">
-            Sunting foto, hapus latar belakang, potong klip video, susun dokumen PDF, dan simpan video sosial media
-            dengan pratinjau langsung sebelum ekspor.
-          </p>
+      <section className="space-y-2 max-w-3xl">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-[#8E939E]">
+          <span className="inline-flex items-center gap-1.5 text-[#F2F0EB]">
+            <Laptop className="w-3.5 h-3.5 text-[#E85D2A]" />
+            Desktop
+          </span>
+          <span aria-hidden="true">·</span>
+          <span className="inline-flex items-center gap-1.5 text-[#F2F0EB]">
+            <Smartphone className="w-3.5 h-3.5 text-[#E85D2A]" />
+            Mobile
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>Siap Offline &amp; Online</span>
         </div>
+        <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-[#F2F0EB]">
+          Studio Foto, Video &amp; Media
+        </h1>
+        <p className="text-sm text-[#8E939E] leading-relaxed">
+          Sunting foto, hapus latar belakang, potong klip video, susun dokumen PDF, dan simpan video sosial media
+          dengan pratinjau langsung sebelum ekspor.
+        </p>
+      </section>
 
-        {/* Ringkasan Sesi (Angka Tabular) */}
-        <div className="flex items-center gap-6 shrink-0 border-t lg:border-t-0 pt-3 lg:pt-0 border-[#2A2E35]">
-          <div>
-            <div className="text-[11px] text-[#8E939E]">Tugas Selesai</div>
-            <div className="font-mono-tabular text-xl font-semibold text-[#F2F0EB]">{exportHistory.length}</div>
+      {/* Etalase Carousel Fitur & Panduan (Tepat di bawah judul & deskripsi) */}
+      <HomeFeatureCarousel onLaunchTool={onLaunchTool} />
+
+      {/* Kartu Ringkasan Terpadu 2 Baris: Sesi, Mode Aplikasi & Spek Singkat Perangkat */}
+      <section className="rounded-xl border border-[#2A2E35] bg-[#181A1E] overflow-hidden">
+        {/* Baris 1: Tugas Selesai, Ruang Dihemat & Mode Aplikasi */}
+        <div className="grid grid-cols-3 divide-x divide-[#2A2E35]">
+          <div className="px-3 sm:px-5 py-3.5 min-w-0">
+            <div className="text-[11px] text-[#8E939E] truncate">Tugas Selesai</div>
+            <div className="font-mono-tabular text-lg sm:text-xl font-semibold text-[#F2F0EB] mt-0.5">
+              {exportHistory.length}
+            </div>
           </div>
-          <div className="h-8 w-px bg-[#2A2E35]" />
-          <div>
-            <div className="text-[11px] text-[#8E939E]">Ruang Dihemat</div>
-            <div className="font-mono-tabular text-xl font-semibold text-[#2E9E66]">
+          <div className="px-3 sm:px-5 py-3.5 min-w-0">
+            <div className="text-[11px] text-[#8E939E] truncate">Ruang Dihemat</div>
+            <div className="font-mono-tabular text-lg sm:text-xl font-semibold text-[#2E9E66] mt-0.5 truncate">
               {formatBytes(totalSavedBytes)}
             </div>
           </div>
-          <div className="h-8 w-px bg-[#2A2E35]" />
-          <div>
-            <div className="text-[11px] text-[#8E939E]">Mode Aplikasi</div>
-            <div className="text-xs font-medium text-[#F2F0EB] max-w-[150px] truncate">{runtimeLabel}</div>
-          </div>
-        </div>
-      </section>
-
-      {/* Etalase Carousel Fitur & Panduan */}
-      <HomeFeatureCarousel onLaunchTool={onLaunchTool} />
-
-      {/* Ringkasan Perangkat Inti */}
-      <section className="rounded-xl border border-[#2A2E35] bg-[#181A1E] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
-          <div className="flex items-center gap-1.5 text-[#F2F0EB] font-semibold">
-            <Monitor className="w-3.5 h-3.5 text-[#E85D2A]" />
-            <span>Perangkat Anda</span>
-          </div>
-          <span className="text-[#2A2E35]" aria-hidden="true">|</span>
-          <div className="flex items-center gap-1.5 text-[#8E939E]">
-            <span>Sistem</span>
-            <span className="text-[#F2F0EB] font-medium">{telemetry ? telemetry.osName : "Mendeteksi..."}</span>
-          </div>
-          <span aria-hidden="true" className="text-[#3A404A]">·</span>
-          <div className="flex items-center gap-1.5 text-[#8E939E]">
-            <span>Layar</span>
-            <span className="font-mono-tabular text-[#F2F0EB]">
-              {telemetry ? telemetry.screenResolution : "—"}
-            </span>
+          <div className="px-3 sm:px-5 py-3.5 min-w-0 flex flex-col justify-between">
+            <div className="text-[11px] text-[#8E939E] truncate">Mode Aplikasi</div>
+            <div className="text-xs sm:text-sm font-medium text-[#F2F0EB] truncate mt-1">
+              {runtimeLabel}
+            </div>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onLaunchTool("settings")}
-          className="text-xs font-medium text-[#E85D2A] hover:underline whitespace-nowrap min-h-[32px] inline-flex items-center"
-        >
-          Detail →
-        </button>
+        {/* Baris 2: Spek Singkat Perangkat */}
+        <div className="border-t border-[#2A2E35] bg-[#14161A]/60 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs min-w-0">
+            <div className="flex items-center gap-1.5 text-[#F2F0EB] font-semibold">
+              <Monitor className="w-3.5 h-3.5 text-[#E85D2A] shrink-0" />
+              <span>Perangkat Anda</span>
+            </div>
+            <span className="text-[#2A2E35]" aria-hidden="true">|</span>
+            <div className="flex items-center gap-1.5 text-[#8E939E]">
+              <span>Sistem</span>
+              <span className="text-[#F2F0EB] font-medium">
+                {telemetry ? telemetry.osName : "Mendeteksi..."}
+              </span>
+            </div>
+            <span aria-hidden="true" className="text-[#3A404A]">·</span>
+            <div className="flex items-center gap-1.5 text-[#8E939E]">
+              <span>Layar</span>
+              <span className="font-mono-tabular text-[#F2F0EB]">
+                {telemetry ? telemetry.screenResolution : "—"}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onLaunchTool("settings")}
+            className="text-xs font-medium text-[#E85D2A] hover:underline whitespace-nowrap min-h-[40px] px-1 inline-flex items-center"
+          >
+            Detail →
+          </button>
+        </div>
       </section>
 
       {/* Dropzone Media Universal */}

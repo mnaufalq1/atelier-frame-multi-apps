@@ -104,6 +104,36 @@ export interface AiAnalysisResult {
   };
 }
 
+export type PhotoLutId =
+  | "none"
+  | "portra"
+  | "silver"
+  | "cine"
+  | "fuji"
+  | "editorial"
+  | "kodak"
+  | "sunset"
+  | "noir"
+  | "coastal"
+  | "retro70";
+
+export interface PhotoCropRect {
+  x: number; // 0..1 normalized
+  y: number; // 0..1 normalized
+  width: number; // 0..1 normalized
+  height: number; // 0..1 normalized
+}
+
+export interface PhotoTextOverlay {
+  text: string;
+  color: string;
+  size: number; // 16..72
+  position: "top" | "center" | "bottom";
+  hasBackdrop: boolean;
+}
+
+export type PhotoFrameStyle = "none" | "gallery-white" | "darkroom-black" | "warm-cream" | "polaroid";
+
 export interface PhotoGradeState {
   exposure: number;
   contrast: number;
@@ -113,12 +143,69 @@ export interface PhotoGradeState {
   warmth: number;
   vignette: number;
   sharpness: number;
-  lut: "none" | "portra" | "silver" | "cine" | "fuji" | "editorial";
+  lut: PhotoLutId;
   rotation: 0 | 90 | 180 | 270;
   flipH: boolean;
   flipV: boolean;
   aspectCrop: "free" | "1:1" | "4:3" | "16:9" | "3:4" | "9:16";
+  cropRect?: PhotoCropRect;
+  textOverlay?: PhotoTextOverlay;
+  frameStyle?: PhotoFrameStyle;
+  frameThickness?: number;
+  frameRounded?: boolean;
 }
+
+export type VideoFilterId =
+  | "none"
+  | "warm"
+  | "bw"
+  | "high-contrast"
+  | "vintage"
+  | "cine"
+  | "vibrant";
+
+export type VideoQualityPreset = "hemat" | "seimbang" | "tinggi" | "ultra";
+export type VideoExportFps = 30 | 60;
+
+export interface VideoTimelineClip {
+  id: string;
+  name: string;
+  dataUrl: string;
+  mimeType: string;
+  sizeBytes: number;
+  naturalWidth: number;
+  naturalHeight: number;
+  sourceDuration: number;
+  startTime: number;
+  endTime: number;
+  speed: number;
+  reversed: boolean;
+  muted: boolean;
+  volume: number; // 0..100
+  thumbnails?: string[];
+}
+
+export interface VideoProjectState {
+  id: string;
+  projectName: string;
+  clips: VideoTimelineClip[];
+  aspect: "original" | "16:9" | "9:16" | "1:1" | "4:5";
+  cropRect: PhotoCropRect;
+  rotation: 0 | 90 | 180 | 270;
+  flipH: boolean;
+  filter: VideoFilterId;
+  brightness: number; // -50..50
+  contrast: number; // -50..50
+  saturation: number; // -100..100
+  warmth: number; // -50..50
+  overlayText: string;
+  textPosition: "top" | "center" | "bottom";
+  muteAudio: boolean;
+  volume: number; // 0..100
+  coverDataUrl: string | null;
+  updatedAt: number;
+}
+
 
 export interface StickerItem {
   id: string;
@@ -126,6 +213,11 @@ export interface StickerItem {
   previewDataUrl: string;
   blob: Blob;
   sizeBytes: number;
+  isAnimated?: boolean;
+  companionVideoUrl?: string;
+  companionVideoBlob?: Blob;
+  companionVideoName?: string;
+  companionVideoBytes?: number;
 }
 
 export interface PdfPageDraft {
@@ -201,3 +293,13 @@ export interface SaveToastState {
   message: string;
 }
 
+export interface EditorExitGuard {
+  isDirty: boolean;
+  editorName: string;
+  title?: string;
+  description?: string;
+  saveLabel: string;
+  discardLabel?: string;
+  onSave: () => Promise<boolean> | boolean;
+  onDiscard: () => void;
+}

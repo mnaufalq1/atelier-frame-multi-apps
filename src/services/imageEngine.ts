@@ -1,4 +1,4 @@
-import { PhotoGradeState } from "../types/studio";
+import { PhotoGradeState, PhotoLutId } from "../types/studio";
 
 export const DEFAULT_PHOTO_GRADE: PhotoGradeState = {
   exposure: 0,
@@ -14,6 +14,17 @@ export const DEFAULT_PHOTO_GRADE: PhotoGradeState = {
   flipH: false,
   flipV: false,
   aspectCrop: "free",
+  cropRect: { x: 0, y: 0, width: 1, height: 1 },
+  textOverlay: {
+    text: "",
+    color: "#F2F0EB",
+    size: 36,
+    position: "bottom",
+    hasBackdrop: true,
+  },
+  frameStyle: "none",
+  frameThickness: 24,
+  frameRounded: false,
 };
 
 export function loadHtmlImage(src: string): Promise<HTMLImageElement> {
@@ -551,11 +562,94 @@ export async function matteWhiteBackdropToAlpha(srcDataUrl: string): Promise<str
   return canvas.toDataURL("image/png");
 }
 
+function applyLutToPixel(r: number, g: number, b: number, lut: PhotoLutId): [number, number, number] {
+  const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+  if (lut === "portra") {
+    return [r * 1.04 + 6, g * 1.01 + 2, b * 0.96 + 4];
+  }
+  if (lut === "kodak") {
+    return [r * 1.07 + 8, g * 1.02 + 3, b * 0.9 - 2];
+  }
+  if (lut === "silver") {
+    const bw = 0.33 * r + 0.55 * g + 0.12 * b;
+    const sCurve = (bw - 128) * 1.18 + 128;
+    return [sCurve, sCurve, sCurve];
+  }
+  if (lut === "noir") {
+    const bw = 0.28 * r + 0.58 * g + 0.14 * b;
+    const dramatic = (bw - 128) * 1.38 + 122;
+    return [dramatic, dramatic, dramatic];
+  }
+  if (lut === "cine") {
+    const shadowT = Math.max(0, 1 - gray / 140);
+    const highT = Math.max(0, (gray - 120) / 135);
+    return [r - shadowT * 10 + highT * 12, g + shadowT * 4 + highT * 4, b + shadowT * 14 - highT * 10];
+  }
+  if (lut === "fuji") {
+    return [r * 0.98 + 4, g * 1.03 + 6, b * 1.01 + 5];
+  }
+  if (lut === "editorial") {
+    const mono = 0.3 * r + 0.59 * g + 0.11 * b;
+    return [r * 0.65 + mono * 0.35 + 4, g * 0.65 + mono * 0.35 + 2, b * 0.65 + mono * 0.35 - 3];
+  }
+  if (lut === "sunset") {
+    return [r * 1.09 + 10, g * 1.0 + 4, b * 0.85 - 5];
+  }
+  if (lut === "coastal") {
+    return [r * 0.96, g * 1.02 + 3, b * 1.08 + 8];
+  }
+  if (lut === "retro70") {
+    return [r * 0.95 + 15, g * 0.94 + 11, b * 0.87 + 13];
+  }
+  return [r, g, b];
+}
+
+export async function renderPhotoFilterThumbnails(
+  src: string,
+  luts: PhotoLutId[]
+): Promise<Record<string, string>> {
+  const img = await loadHtmlImage(src);
+  const size = 112;
+  const minSide = Math.min(img.naturalWidth, img.naturalHeight);
+  const sx = Math.floor((img.naturalWidth - minSide) / 2);
+  const sy = Math.floor((img.naturalHeight - minSide) / 2);
+
+  const baseCanvas = document.createElement("canvas");
+  baseCanvas.width = size;
+  baseCanvas.height = size;
+  const bctx = baseCanvas.getContext("2d")!;
+  bctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+  const baseData = bctx.getImageData(0, 0, size, size);
+
+  const workCanvas = document.createElement("canvas");
+  workCanvas.width = size;
+  workCanvas.height = size;
+  const wctx = workCanvas.getContext("2d")!;
+
+  const result: Record<string, string> = {};
+  for (const lut of luts) {
+    const copy = new ImageData(new Uint8ClampedArray(baseData.data), size, size);
+    const d = copy.data;
+    if (lut !== "none") {
+      for (let i = 0; i < d.length; i += 4) {
+        const [lr, lg, lb] = applyLutToPixel(d[i], d[i + 1], d[i + 2], lut);
+        d[i] = clampByte(lr);
+        d[i + 1] = clampByte(lg);
+        d[i + 2] = clampByte(lb);
+      }
+    }
+    wctx.putImageData(copy, 0, 0);
+    result[lut] = workCanvas.toDataURL("image/jpeg", 0.78);
+  }
+  return result;
+}
+
 export async function renderPhotoStudioGrade(
   src: string,
   grade: PhotoGradeState,
   outputFormat: "png" | "jpeg" | "webp" = "png",
-  quality = 92
+  quality = 92,
+  options?: { maxDim?: number; skipCrop?: boolean }
 ): Promise<{
   dataUrl: string;
   width: number;
@@ -565,48 +659,62 @@ export async function renderPhotoStudioGrade(
 }> {
   const img = await loadHtmlImage(src);
   const rotatedSwap = grade.rotation === 90 || grade.rotation === 270;
-  let srcW = rotatedSwap ? img.naturalHeight : img.naturalWidth;
-  let srcH = rotatedSwap ? img.naturalWidth : img.naturalHeight;
+  const srcW = rotatedSwap ? img.naturalHeight : img.naturalWidth;
+  const srcH = rotatedSwap ? img.naturalWidth : img.naturalHeight;
 
-  // Aspect crop dimensions
-  let cropW = srcW;
-  let cropH = srcH;
-  if (grade.aspectCrop !== "free") {
-    const [arW, arH] = grade.aspectCrop.split(":").map(Number);
-    const targetRatio = arW / arH;
-    const currentRatio = srcW / srcH;
-    if (currentRatio > targetRatio) {
-      cropW = Math.round(srcH * targetRatio);
-    } else {
-      cropH = Math.round(srcW / targetRatio);
-    }
-  }
+  const maxPreview = options?.maxDim ?? 1600;
+  const baseScale = Math.min(1, maxPreview / Math.max(srcW, srcH));
+  const scaledFullW = Math.max(1, Math.round(srcW * baseScale));
+  const scaledFullH = Math.max(1, Math.round(srcH * baseScale));
 
-  const maxPreview = 1600;
-  const scale = Math.min(1, maxPreview / Math.max(cropW, cropH));
-  const w = Math.max(1, Math.round(cropW * scale));
-  const h = Math.max(1, Math.round(cropH * scale));
-
-  // First draw transformed source
+  // First draw transformed (rotated/flipped) full image
   const tempCanvas = document.createElement("canvas");
-  tempCanvas.width = Math.round(srcW * scale);
-  tempCanvas.height = Math.round(srcH * scale);
+  tempCanvas.width = scaledFullW;
+  tempCanvas.height = scaledFullH;
   const tctx = tempCanvas.getContext("2d")!;
   tctx.save();
-  tctx.translate(tempCanvas.width / 2, tempCanvas.height / 2);
+  tctx.translate(scaledFullW / 2, scaledFullH / 2);
   tctx.rotate((grade.rotation * Math.PI) / 180);
   tctx.scale(grade.flipH ? -1 : 1, grade.flipV ? -1 : 1);
-  const drawW = rotatedSwap ? tempCanvas.height : tempCanvas.width;
-  const drawH = rotatedSwap ? tempCanvas.width : tempCanvas.height;
+  const drawW = rotatedSwap ? scaledFullH : scaledFullW;
+  const drawH = rotatedSwap ? scaledFullW : scaledFullH;
   tctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
   tctx.restore();
+
+  // Compute crop rectangle on scaled rotated coordinates
+  let sx = 0;
+  let sy = 0;
+  let w = scaledFullW;
+  let h = scaledFullH;
+
+  if (!options?.skipCrop) {
+    const cr = grade.cropRect;
+    const hasCustomRect =
+      cr && (cr.x > 0.002 || cr.y > 0.002 || cr.width < 0.996 || cr.height < 0.996);
+
+    if (hasCustomRect && cr) {
+      sx = Math.max(0, Math.min(scaledFullW - 2, Math.round(cr.x * scaledFullW)));
+      sy = Math.max(0, Math.min(scaledFullH - 2, Math.round(cr.y * scaledFullH)));
+      w = Math.max(2, Math.min(scaledFullW - sx, Math.round(cr.width * scaledFullW)));
+      h = Math.max(2, Math.min(scaledFullH - sy, Math.round(cr.height * scaledFullH)));
+    } else if (grade.aspectCrop !== "free") {
+      const [arW, arH] = grade.aspectCrop.split(":").map(Number);
+      const targetRatio = arW / arH;
+      const currentRatio = scaledFullW / scaledFullH;
+      if (currentRatio > targetRatio) {
+        w = Math.max(2, Math.round(scaledFullH * targetRatio));
+      } else {
+        h = Math.max(2, Math.round(scaledFullW / targetRatio));
+      }
+      sx = Math.round((scaledFullW - w) / 2);
+      sy = Math.round((scaledFullH - h) / 2);
+    }
+  }
 
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext("2d")!;
-  const sx = Math.round((tempCanvas.width - w) / 2);
-  const sy = Math.round((tempCanvas.height - h) / 2);
   ctx.drawImage(tempCanvas, sx, sy, w, h, 0, 0, w, h);
 
   let imgData = ctx.getImageData(0, 0, w, h);
@@ -650,33 +758,7 @@ export async function renderPhotoStudioGrade(
     g = gray + (g - gray) * satMul;
     b = gray + (b - gray) * satMul - warmShift;
 
-    // Curated Film LUTs
-    if (grade.lut === "portra") {
-      r = r * 1.04 + 6;
-      g = g * 1.01 + 2;
-      b = b * 0.96 + 4;
-    } else if (grade.lut === "silver") {
-      const bw = 0.33 * r + 0.55 * g + 0.12 * b;
-      const sCurve = (bw - 128) * 1.18 + 128;
-      r = sCurve;
-      g = sCurve;
-      b = sCurve;
-    } else if (grade.lut === "cine") {
-      const shadowT = Math.max(0, 1 - gray / 140);
-      const highT = Math.max(0, (gray - 120) / 135);
-      r = r - shadowT * 10 + highT * 12;
-      g = g + shadowT * 4 + highT * 4;
-      b = b + shadowT * 14 - highT * 10;
-    } else if (grade.lut === "fuji") {
-      r = r * 0.98 + 4;
-      g = g * 1.03 + 6;
-      b = b * 1.01 + 5;
-    } else if (grade.lut === "editorial") {
-      const mono = 0.3 * r + 0.59 * g + 0.11 * b;
-      r = r * 0.65 + mono * 0.35 + 4;
-      g = g * 0.65 + mono * 0.35 + 2;
-      b = b * 0.65 + mono * 0.35 - 3;
-    }
+    [r, g, b] = applyLutToPixel(r, g, b, grade.lut);
 
     const fr = clampByte(r);
     const fg = clampByte(g);
@@ -703,12 +785,98 @@ export async function renderPhotoStudioGrade(
     ctx.fillRect(0, 0, w, h);
   }
 
+  // Optional Text Overlay
+  const txt = grade.textOverlay?.text?.trim();
+  if (txt) {
+    const tCfg = grade.textOverlay!;
+    const baseSide = Math.min(w, h);
+    const fontPx = Math.max(14, Math.round((tCfg.size / 420) * baseSide));
+    ctx.save();
+    ctx.font = `700 ${fontPx}px 'Plus Jakarta Sans', sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const maxTextW = w * 0.86;
+    const measuredW = Math.min(maxTextW, ctx.measureText(txt).width);
+    const yPos =
+      tCfg.position === "top"
+        ? Math.round(h * 0.12)
+        : tCfg.position === "center"
+          ? Math.round(h * 0.5)
+          : Math.round(h * 0.88);
+
+    if (tCfg.hasBackdrop) {
+      const padX = Math.round(fontPx * 0.55);
+      const padY = Math.round(fontPx * 0.34);
+      const boxW = measuredW + padX * 2;
+      const boxH = fontPx + padY * 2;
+      const rx = Math.round((w - boxW) / 2);
+      const ry = Math.round(yPos - boxH / 2);
+      ctx.fillStyle = "rgba(17, 18, 20, 0.68)";
+      ctx.beginPath();
+      ctx.roundRect(rx, ry, boxW, boxH, Math.max(6, Math.round(fontPx * 0.28)));
+      ctx.fill();
+    } else {
+      ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
+      ctx.shadowBlur = Math.max(4, Math.round(fontPx * 0.25));
+      ctx.shadowOffsetY = 2;
+    }
+
+    ctx.fillStyle = tCfg.color || "#F2F0EB";
+    ctx.fillText(txt, w / 2, yPos, maxTextW);
+    ctx.restore();
+  }
+
+  // Optional Outer Studio Frame
+  let outCanvas = canvas;
+  let outW = w;
+  let outH = h;
+  const frameStyle = grade.frameStyle ?? "none";
+
+  if (!options?.skipCrop && (frameStyle !== "none" || grade.frameRounded)) {
+    const thick = grade.frameThickness ?? 24;
+    const padPx = frameStyle === "none" ? 0 : Math.max(6, Math.round((Math.min(w, h) * thick) / 520));
+    const bottomExtra = frameStyle === "polaroid" ? Math.round(padPx * 2.5) : padPx;
+    outW = w + padPx * 2;
+    outH = h + padPx + bottomExtra;
+
+    const framed = document.createElement("canvas");
+    framed.width = outW;
+    framed.height = outH;
+    const fctx = framed.getContext("2d")!;
+
+    if (frameStyle === "gallery-white") fctx.fillStyle = "#F4F3EF";
+    else if (frameStyle === "darkroom-black") fctx.fillStyle = "#0D0E10";
+    else if (frameStyle === "warm-cream") fctx.fillStyle = "#EAE3D5";
+    else if (frameStyle === "polaroid") fctx.fillStyle = "#F6F5F1";
+    else fctx.fillStyle = "#111214";
+
+    fctx.fillRect(0, 0, outW, outH);
+
+    fctx.save();
+    if (grade.frameRounded) {
+      const r = Math.max(10, Math.round(Math.min(w, h) * 0.035));
+      fctx.beginPath();
+      fctx.roundRect(padPx, padPx, w, h, r);
+      fctx.clip();
+    }
+    fctx.drawImage(canvas, padPx, padPx, w, h);
+    fctx.restore();
+
+    if (frameStyle === "darkroom-black") {
+      fctx.strokeStyle = "rgba(255,255,255,0.12)";
+      fctx.lineWidth = Math.max(1, Math.round(padPx * 0.06));
+      fctx.strokeRect(padPx, padPx, w, h);
+    }
+
+    outCanvas = framed;
+  }
+
   const mime = outputFormat === "jpeg" ? "image/jpeg" : outputFormat === "webp" ? "image/webp" : "image/png";
-  const dataUrl = canvas.toDataURL(mime, quality / 100);
+  const dataUrl = outCanvas.toDataURL(mime, quality / 100);
   return {
     dataUrl,
-    width: w,
-    height: h,
+    width: outW,
+    height: outH,
     estimatedBytes: Math.round((dataUrl.length * 3) / 4),
     histogram: { r: histR, g: histG, b: histB },
   };

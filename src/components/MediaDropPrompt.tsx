@@ -5,7 +5,7 @@ import { fileToWorkspaceMedia } from "../services/runtimeBridge";
 import { WorkspaceMedia } from "../types/studio";
 
 interface MediaDropPromptProps {
-  mode: "image" | "video" | "pdf";
+  mode: "image" | "video" | "pdf" | "sticker";
   title: string;
   description: string;
   onMediaLoaded: (media: WorkspaceMedia) => void;
@@ -27,7 +27,13 @@ export const MediaDropPrompt: React.FC<MediaDropPromptProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const acceptAttr =
-    mode === "image" ? "image/*" : mode === "video" ? "video/*" : "image/*,.pdf,application/pdf";
+    mode === "image"
+      ? "image/*"
+      : mode === "video"
+        ? "video/*"
+        : mode === "sticker"
+          ? "image/*,video/*,.gif,.webp,.mp4,.webm,.mov"
+          : "image/*,.pdf,application/pdf";
 
   const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -121,7 +127,7 @@ export const MediaDropPrompt: React.FC<MediaDropPromptProps> = ({
             className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] font-semibold text-sm transition-colors whitespace-nowrap"
           >
             <Upload className="w-4 h-4" />
-            {allowMultiple ? "Pilih Berkas dari Perangkat" : "Pilih Berkas dari Perangkat"}
+            {mode === "sticker" ? "Pilih Foto, GIF, atau Video" : "Pilih Berkas dari Perangkat"}
           </button>
 
           {error && <p className="mt-4 text-xs text-[#DC3E3E]">{error}</p>}
@@ -134,7 +140,7 @@ export const MediaDropPrompt: React.FC<MediaDropPromptProps> = ({
             <span className="hidden sm:inline">Proses lokal · Tanpa tunggu unggah</span>
           </div>
 
-          {mode === "video" ? (
+          {(mode === "video" || mode === "sticker") && (
             <button
               type="button"
               disabled={loadingSample !== null}
@@ -142,8 +148,12 @@ export const MediaDropPrompt: React.FC<MediaDropPromptProps> = ({
               className="w-full min-h-[52px] px-4 py-3 rounded-lg bg-[#181A1E] border border-[#2A2E35] hover:border-[#E85D2A]/60 flex items-center justify-between gap-3 text-left transition-colors"
             >
               <div>
-                <div className="text-sm font-medium text-[#F2F0EB]">Buat Video Uji 3 Detik (640×360 WebM)</div>
-                <div className="text-xs text-[#8E939E]">Dibuat otomatis di perangkat untuk uji potong, filter warna, GIF &amp; WAV</div>
+                <div className="text-sm font-medium text-[#F2F0EB]">Gunakan Video Sampel 3 Detik (640×360 WebM)</div>
+                <div className="text-xs text-[#8E939E]">
+                  {mode === "sticker"
+                    ? "Cocok untuk uji coba stiker gerak Animated WebP & klip kotak"
+                    : "Digunakan untuk sampel ujicoba potong, filter warna, GIF & WAV"}
+                </div>
               </div>
               {loadingSample === "sample-video" ? (
                 <Loader2 className="w-4 h-4 animate-spin text-[#E85D2A] shrink-0" />
@@ -151,7 +161,9 @@ export const MediaDropPrompt: React.FC<MediaDropPromptProps> = ({
                 <span className="text-xs font-medium text-[#E85D2A] whitespace-nowrap shrink-0">Muat Video →</span>
               )}
             </button>
-          ) : (
+          )}
+
+          {mode !== "video" && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {SAMPLE_IMAGES.map((sample) => (
                 <button

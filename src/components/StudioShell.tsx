@@ -59,6 +59,7 @@ interface StudioShellProps {
   onSelectTool: (tool: ToolId) => void;
   onBack?: () => void;
   pageTitleOverride?: string;
+  hideMobileChrome?: boolean;
   mobileToolsOpen?: boolean;
   onMobileToolsOpenChange?: (open: boolean) => void;
   activeQueueCount: number;
@@ -74,6 +75,7 @@ export const StudioShell: React.FC<StudioShellProps> = ({
   onSelectTool,
   onBack,
   pageTitleOverride,
+  hideMobileChrome = false,
   mobileToolsOpen: controlledMobileToolsOpen,
   onMobileToolsOpenChange,
   activeQueueCount,
@@ -223,43 +225,45 @@ export const StudioShell: React.FC<StudioShellProps> = ({
         </div>
       </header>
 
-      {/* Mobile Compact Top App Bar (Clean: App name on Home, Back + Subtitle on pages) */}
-      <header
-        className="lg:hidden sticky top-0 z-30 border-b border-[#2A2E35] bg-[#181A1E]/95 backdrop-blur-md"
-        style={{
-          paddingTop: "env(safe-area-inset-top, 0px)",
-          paddingLeft: "env(safe-area-inset-left, 0px)",
-          paddingRight: "env(safe-area-inset-right, 0px)",
-        }}
-      >
-        {activeTool === "dashboard" ? (
-          <div className="flex items-center justify-center px-4 h-[52px]">
-            <span className="font-display text-base font-semibold tracking-tight text-[#F2F0EB] truncate">
-              Atelier Frame
-            </span>
-          </div>
-        ) : (
-          <div className="flex items-center justify-between px-2 h-[52px]">
-            <button
-              type="button"
-              onClick={() => (onBack ? onBack() : onSelectTool("dashboard"))}
-              aria-label="Kembali"
-              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#F2F0EB] active:scale-95 transition-transform shrink-0"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
+      {/* Mobile Compact Top App Bar (Hidden when full-screen mobile editor is active) */}
+      {!hideMobileChrome && (
+        <header
+          className="lg:hidden sticky top-0 z-30 border-b border-[#2A2E35] bg-[#181A1E]/95 backdrop-blur-md"
+          style={{
+            paddingTop: "env(safe-area-inset-top, 0px)",
+            paddingLeft: "env(safe-area-inset-left, 0px)",
+            paddingRight: "env(safe-area-inset-right, 0px)",
+          }}
+        >
+          {activeTool === "dashboard" ? (
+            <div className="flex items-center justify-center px-4 h-[52px]">
+              <span className="font-display text-base font-semibold tracking-tight text-[#F2F0EB] truncate">
+                Atelier Frame
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between px-2 h-[52px]">
+              <button
+                type="button"
+                onClick={() => (onBack ? onBack() : onSelectTool("dashboard"))}
+                aria-label="Kembali"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#F2F0EB] active:scale-95 transition-transform shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
 
-            <span className="font-display text-base font-semibold text-[#F2F0EB] truncate px-2 text-center">
-              {currentTitle}
-            </span>
+              <span className="font-display text-base font-semibold text-[#F2F0EB] truncate px-2 text-center">
+                {currentTitle}
+              </span>
 
-            <div className="w-[44px] shrink-0" aria-hidden="true" />
-          </div>
-        )}
-      </header>
+              <div className="w-[44px] shrink-0" aria-hidden="true" />
+            </div>
+          )}
+        </header>
+      )}
 
       {/* Main Workspace Container */}
-      <div className="flex-1 flex min-h-0 mobile-nav-clearance">
+      <div className={`flex-1 flex min-h-0 ${hideMobileChrome ? "" : "mobile-nav-clearance"}`}>
         {/* Desktop Left Tool Rail */}
         <aside className="hidden lg:flex flex-col w-[248px] shrink-0 border-r border-[#2A2E35] bg-[#181A1E] overflow-y-auto">
           <div className="p-3 border-b border-[#2A2E35]">
@@ -361,9 +365,10 @@ export const StudioShell: React.FC<StudioShellProps> = ({
         </main>
       </div>
 
-      {/* Mobile Bottom Tab Bar (5 tabs: Beranda, Studio, Antrean, Riwayat, Pengaturan) */}
-      <nav
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#181A1E]/95 backdrop-blur-md border-t border-[#2A2E35]"
+      {/* Mobile Bottom Tab Bar (5 tabs; hidden during active full-screen mobile editor) */}
+      {!hideMobileChrome && (
+        <nav
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#181A1E]/95 backdrop-blur-md border-t border-[#2A2E35]"
         style={{
           paddingBottom: "env(safe-area-inset-bottom, 0px)",
           paddingLeft: "env(safe-area-inset-left, 0px)",
@@ -438,7 +443,8 @@ export const StudioShell: React.FC<StudioShellProps> = ({
             <span>Pengaturan</span>
           </button>
         </div>
-      </nav>
+        </nav>
+      )}
 
       {/* Mobile Studios Bottom Sheet Drawer */}
       <AnimatePresence>

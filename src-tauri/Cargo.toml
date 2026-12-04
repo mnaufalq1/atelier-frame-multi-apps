@@ -1,6 +1,6 @@
 [package]
 name = "atelier_frame"
-version = "2.0.0"
+version = "3.0.0"
 description = "Atelier Frame — Cross-Platform Desktop & Mobile Media Studio"
 authors = ["Atelier Frame Studio"]
 edition = "2021"

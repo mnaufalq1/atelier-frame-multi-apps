@@ -1,16 +1,23 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Plus, RotateCw, Trash2, ArrowUp, ArrowDown, ScanText, Loader2, FileText } from "lucide-react";
 import { SAMPLE_IMAGES, loadSampleAsWorkspaceMedia } from "../../data/samples";
 import { generatePdfDocument } from "../../services/pdfEngine";
 import { fileToWorkspaceMedia, requestAiAnalysis, triggerFileDownload } from "../../services/runtimeBridge";
-import { ExportJob, PdfPageDraft, WorkspaceMedia } from "../../types/studio";
+import { EditorExitGuard, ExportJob, PdfPageDraft, WorkspaceMedia } from "../../types/studio";
 
 interface PdfMakerStudioProps {
   initialMedia: WorkspaceMedia | null;
+  onClearInitialMedia?: () => void;
   onExportComplete: (job: ExportJob) => void;
+  registerExitGuard?: (guard: EditorExitGuard | null) => void;
 }
 
-export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, onExportComplete }) => {
+export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({
+  initialMedia,
+  onClearInitialMedia,
+  onExportComplete,
+  registerExitGuard,
+}) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pages, setPages] = useState<PdfPageDraft[]>([]);
   const [docTitle, setDocTitle] = useState("Dokumen Atelier Frame");
@@ -20,12 +27,14 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
   const [building, setBuilding] = useState(false);
   const [aiOcrLoading, setAiOcrLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
   useEffect(() => {
     if (!initialMedia) return;
     if (initialMedia.kind === "image") {
       setPages((prev) => {
         if (prev.some((p) => p.id === initialMedia.id)) return prev;
+        setHasUnsavedChanges(true);
         return [
           ...prev,
           {
@@ -45,6 +54,7 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
         .then((buf) => {
           setPages((prev) => {
             if (prev.some((p) => p.id === initialMedia.id)) return prev;
+            setHasUnsavedChanges(true);
             return [
               ...prev,
               {
@@ -79,6 +89,7 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
             height: m.height,
           },
         ]);
+        setHasUnsavedChanges(true);
       } else if (m.kind === "pdf") {
         const buf = await file.arrayBuffer();
         setPages((prev) => [
@@ -92,6 +103,7 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
             pdfBytes: buf,
           },
         ]);
+        setHasUnsavedChanges(true);
       }
     }
   };
@@ -110,6 +122,7 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
         height: m.height,
       })),
     ]);
+    setHasUnsavedChanges(true);
   };
 
   const movePage = (idx: number, dir: -1 | 1) => {
@@ -120,6 +133,7 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
       [copy[idx], copy[target]] = [copy[target], copy[idx]];
       return copy;
     });
+    setHasUnsavedChanges(true);
   };
 
   const handleAiOcrExtract = async () => {
@@ -139,6 +153,7 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
       });
       const block = `# ${res.headline || "Catatan Dokumen"}\n\n${res.extractedText || res.summary || ""}`;
       setTextContent((prev) => (prev.trim() ? `${prev}\n\n${block}` : block));
+      setHasUnsavedChanges(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "OCR AI gagal.");
     } finally {
@@ -146,10 +161,10 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
     }
   };
 
-  const handleBuildPdf = async () => {
+  const handleBuildPdf = useCallback(async (): Promise<boolean> => {
     if (pages.length === 0 && !textContent.trim()) {
       setError("Tambahkan minimal satu gambar, PDF, atau catatan teks sebelum membuat PDF.");
-      return;
+      return false;
     }
     setBuilding(true);
     setError(null);
@@ -162,7 +177,7 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
         marginPx,
       });
       const safeName = `${docTitle.replace(/[^a-zA-Z0-9._-]/g, "_").toLowerCase() || "atelier_doc"}.pdf`;
-      triggerFileDownload(res.dataUrl, safeName);
+      await triggerFileDownload(res.dataUrl, safeName);
       onExportComplete({
         id: `job-${Date.now()}`,
         toolId: "pdf-maker",
@@ -174,12 +189,44 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
         dataUrl: res.dataUrl,
         createdAt: Date.now(),
       });
+      setHasUnsavedChanges(false);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal membuat berkas PDF.");
+      return false;
     } finally {
       setBuilding(false);
     }
-  };
+  }, [docTitle, marginPx, onExportComplete, pageSize, pages, textContent]);
+
+  const handleDiscard = useCallback(() => {
+    setPages([]);
+    setTextContent("");
+    setError(null);
+    setHasUnsavedChanges(false);
+    onClearInitialMedia?.();
+  }, [onClearInitialMedia]);
+
+  const isDirty = Boolean((pages.length > 0 || textContent.trim().length > 0) && hasUnsavedChanges);
+
+  useEffect(() => {
+    if (!registerExitGuard) return;
+    registerExitGuard(
+      isDirty
+        ? {
+            isDirty: true,
+            editorName: "Pembuat PDF",
+            title: "Simpan atau Buang Dokumen PDF?",
+            description: `Susunan ${pages.length > 0 ? `${pages.length} halaman` : "catatan teks"} pada "${docTitle}" belum diekspor menjadi PDF.`,
+            saveLabel: "Simpan PDF",
+            discardLabel: "Buang Dokumen",
+            onSave: handleBuildPdf,
+            onDiscard: handleDiscard,
+          }
+        : null
+    );
+    return () => registerExitGuard(null);
+  }, [registerExitGuard, isDirty, pages.length, docTitle, handleBuildPdf, handleDiscard]);
 
   return (
     <div className="flex-1 flex flex-col lg:flex-row min-h-0">
@@ -295,13 +342,14 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
                           setPages((prev) =>
                             prev.map((x) =>
                               x.id === p.id ? { ...x, rotation: ((x.rotation + 90) % 360) as 0 | 90 | 180 | 270 } : x
                             )
-                          )
-                        }
+                          );
+                          setHasUnsavedChanges(true);
+                        }}
                         aria-label="Putar halaman"
                         className="min-w-[40px] min-h-[40px] rounded bg-[#111214] border border-[#2A2E35] flex items-center justify-center text-[#8E939E] hover:text-[#F2F0EB]"
                       >
@@ -310,7 +358,10 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
                     </div>
                     <button
                       type="button"
-                      onClick={() => setPages((prev) => prev.filter((x) => x.id !== p.id))}
+                      onClick={() => {
+                        setPages((prev) => prev.filter((x) => x.id !== p.id));
+                        setHasUnsavedChanges(true);
+                      }}
                       aria-label="Hapus halaman"
                       className="min-w-[40px] min-h-[40px] rounded bg-[#111214] border border-[#2A2E35] flex items-center justify-center text-[#8E939E] hover:text-[#DC3E3E]"
                     >
@@ -333,7 +384,10 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
           <input
             type="text"
             value={docTitle}
-            onChange={(e) => setDocTitle(e.target.value)}
+            onChange={(e) => {
+              setDocTitle(e.target.value);
+              if (pages.length > 0 || textContent.trim()) setHasUnsavedChanges(true);
+            }}
             className="w-full min-h-[42px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB]"
           />
         </div>
@@ -343,7 +397,10 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
             <button
               key={sz}
               type="button"
-              onClick={() => setPageSize(sz)}
+              onClick={() => {
+                setPageSize(sz);
+                if (pages.length > 0 || textContent.trim()) setHasUnsavedChanges(true);
+              }}
               className={`min-h-[40px] rounded-md border text-xs font-medium whitespace-nowrap ${
                 pageSize === sz
                   ? "border-[#E85D2A] bg-[#E85D2A]/20 text-[#F2F0EB]"
@@ -365,7 +422,10 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
             min={0}
             max={64}
             value={marginPx}
-            onChange={(e) => setMarginPx(Number(e.target.value))}
+            onChange={(e) => {
+              setMarginPx(Number(e.target.value));
+              if (pages.length > 0 || textContent.trim()) setHasUnsavedChanges(true);
+            }}
             className="w-full accent-[#E85D2A] h-8"
           />
         </div>
@@ -386,7 +446,10 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({ initialMedia, on
           <textarea
             rows={5}
             value={textContent}
-            onChange={(e) => setTextContent(e.target.value)}
+            onChange={(e) => {
+              setTextContent(e.target.value);
+              setHasUnsavedChanges(true);
+            }}
             placeholder="# Catatan atau teks hasil OCR yang ditambahkan ke PDF..."
             className="w-full p-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB] placeholder-[#8E939E]/50"
           />

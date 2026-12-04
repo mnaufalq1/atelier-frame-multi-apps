@@ -745,7 +745,12 @@ async function blobUrlOrDataUrlToBase64(url: string): Promise<string> {
 
 export async function transcodeWebmBlobToMp4(
   webmBlob: Blob,
-  bitrateMbps = 2.5
+  bitrateMbps = 7.5,
+  options?: {
+    fps?: number;
+    exactDurationSec?: number;
+    targetFormat?: "mp4" | "webm";
+  }
 ): Promise<{ blob: Blob; dataUrl: string; mimeType: string }> {
   const webmDataUrl = await new Promise<string>((resolve, reject) => {
     const r = new FileReader();
@@ -755,6 +760,12 @@ export async function transcodeWebmBlobToMp4(
   });
 
   const bitrateKbps = Math.round(bitrateMbps * 1000);
+  const targetFormat = options?.targetFormat === "webm" ? "webm" : "mp4";
+  const fps = options?.fps === 60 ? 60 : 30;
+  const exactDurationSec =
+    options?.exactDurationSec && Number.isFinite(options.exactDurationSec) && options.exactDurationSec > 0
+      ? Number(options.exactDurationSec.toFixed(3))
+      : undefined;
 
   if (isTauriRuntime()) {
     const res = await invokeTauri<{
@@ -764,14 +775,16 @@ export async function transcodeWebmBlobToMp4(
     }>("transcode_video_base64", {
       base64Data: webmDataUrl,
       inputExt: "webm",
-      targetFormat: "mp4",
+      targetFormat,
       bitrateKbps,
+      fps,
+      exactDurationSec: exactDurationSec ?? null,
     });
     const outBlob = await (await fetch(res.dataUrl)).blob();
     return {
       blob: outBlob,
       dataUrl: res.dataUrl,
-      mimeType: res.mimeType || "video/mp4",
+      mimeType: res.mimeType || (targetFormat === "webm" ? "video/webm" : "video/mp4"),
     };
   }
 
@@ -784,8 +797,10 @@ export async function transcodeWebmBlobToMp4(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       base64Data: webmDataUrl,
-      targetFormat: "mp4",
+      targetFormat,
       bitrateKbps,
+      fps,
+      exactDurationSec,
     }),
   });
   const data = await parseJsonSafe<{ dataUrl?: string; mimeType?: string; error?: string }>(
@@ -793,13 +808,13 @@ export async function transcodeWebmBlobToMp4(
     "MP4 Video Encoder"
   );
   if (!res.ok || !data.dataUrl) {
-    throw new Error(data.error || "Gagal mengonversi video ke MP4.");
+    throw new Error(data.error || "Gagal mengonversi video.");
   }
   const outBlob = await (await fetch(data.dataUrl)).blob();
   return {
     blob: outBlob,
     dataUrl: data.dataUrl,
-    mimeType: data.mimeType || "video/mp4",
+    mimeType: data.mimeType || (targetFormat === "webm" ? "video/webm" : "video/mp4"),
   };
 }
 
@@ -950,6 +965,7 @@ export async function triggerFileDownload(
 }
 
 export async function fileToWorkspaceMedia(file: File): Promise<WorkspaceMedia> {
+  const resolvedMime = file.type || guessMimeType(file.name);
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -957,7 +973,7 @@ export async function fileToWorkspaceMedia(file: File): Promise<WorkspaceMedia> 
     reader.readAsDataURL(file);
   });
 
-  if (file.type.startsWith("image/")) {
+  if (resolvedMime.startsWith("image/")) {
     const dims = await new Promise<{ width: number; height: number }>((resolve) => {
       const img = new Image();
       img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
@@ -967,7 +983,7 @@ export async function fileToWorkspaceMedia(file: File): Promise<WorkspaceMedia> 
     return {
       id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       name: file.name,
-      mimeType: file.type,
+      mimeType: resolvedMime,
       sizeBytes: file.size,
       dataUrl,
       width: dims.width,
@@ -976,7 +992,7 @@ export async function fileToWorkspaceMedia(file: File): Promise<WorkspaceMedia> 
     };
   }
 
-  if (file.type.startsWith("video/")) {
+  if (resolvedMime.startsWith("video/")) {
     const meta = await new Promise<{ width: number; height: number; durationSec: number }>((resolve) => {
       const vid = document.createElement("video");
       vid.preload = "metadata";
@@ -992,7 +1008,7 @@ export async function fileToWorkspaceMedia(file: File): Promise<WorkspaceMedia> 
     return {
       id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       name: file.name,
-      mimeType: file.type,
+      mimeType: resolvedMime,
       sizeBytes: file.size,
       dataUrl,
       width: meta.width,
@@ -1005,7 +1021,7 @@ export async function fileToWorkspaceMedia(file: File): Promise<WorkspaceMedia> 
   return {
     id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     name: file.name,
-    mimeType: file.type || "application/pdf",
+    mimeType: resolvedMime || "application/pdf",
     sizeBytes: file.size,
     dataUrl,
     kind: "pdf",

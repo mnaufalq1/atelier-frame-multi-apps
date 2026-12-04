@@ -61,7 +61,7 @@ function extractErrorDetails(err: unknown): { status: number; message: string } 
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: "35mb" }));
+  app.use(express.json({ limit: "150mb" }));
 
   // Allow optional remote/LAN Companion Server access from installed desktop & mobile APK apps
   app.use((req, res, next) => {
@@ -543,7 +543,13 @@ async function startServer() {
   app.post("/api/media/transcode", async (req: Request, res: Response) => {
     const base64Data = typeof req.body?.base64Data === "string" ? req.body.base64Data : "";
     const targetFormat = req.body?.targetFormat === "webm" ? "webm" : "mp4";
-    const bitrateKbps = Math.min(8000, Math.max(500, Number(req.body?.bitrateKbps) || 2500));
+    const bitrateKbps = Math.min(35000, Math.max(500, Number(req.body?.bitrateKbps) || 7500));
+    const fps = Number(req.body?.fps) === 60 ? 60 : 30;
+    const rawExactDur = Number(req.body?.exactDurationSec);
+    const exactDurationSec =
+      Number.isFinite(rawExactDur) && rawExactDur > 0.1 && rawExactDur < 7200
+        ? rawExactDur.toFixed(3)
+        : null;
 
     if (!base64Data.trim()) {
       res.status(400).json({ error: "Missing video payload." });
@@ -557,12 +563,20 @@ async function startServer() {
 
     try {
       fs.writeFileSync(inPath, Buffer.from(cleanB64, "base64"));
+      const maxRateKbps = Math.round(bitrateKbps * 1.4);
+      const bufSizeKbps = bitrateKbps * 2;
       const args =
         targetFormat === "mp4"
           ? [
               "-y",
+              "-fflags",
+              "+genpts",
               "-i",
               inPath,
+              "-r",
+              String(fps),
+              "-vsync",
+              "cfr",
               "-c:v",
               "libx264",
               "-preset",
@@ -571,15 +585,42 @@ async function startServer() {
               "yuv420p",
               "-b:v",
               `${bitrateKbps}k`,
+              "-maxrate",
+              `${maxRateKbps}k`,
+              "-bufsize",
+              `${bufSizeKbps}k`,
               "-c:a",
               "aac",
               "-b:a",
               "192k",
+              "-ar",
+              "48000",
+              ...(exactDurationSec ? ["-t", exactDurationSec] : []),
+              "-shortest",
               "-movflags",
               "+faststart",
               outPath,
             ]
-          : ["-y", "-i", inPath, "-b:v", `${bitrateKbps}k`, outPath];
+          : [
+              "-y",
+              "-fflags",
+              "+genpts",
+              "-i",
+              inPath,
+              "-r",
+              String(fps),
+              "-vsync",
+              "cfr",
+              "-b:v",
+              `${bitrateKbps}k`,
+              "-maxrate",
+              `${maxRateKbps}k`,
+              "-bufsize",
+              `${bufSizeKbps}k`,
+              ...(exactDurationSec ? ["-t", exactDurationSec] : []),
+              "-shortest",
+              outPath,
+            ];
 
       await new Promise<void>((resolve, reject) => {
         const ff = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });

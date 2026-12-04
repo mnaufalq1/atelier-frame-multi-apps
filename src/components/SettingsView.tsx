@@ -40,7 +40,7 @@ interface SettingsViewProps {
   onSelectSection?: (section: SettingsSectionId | null) => void;
 }
 
-const APP_VERSION = "2.0.0";
+const APP_VERSION = "3.0.0";
 const APP_CREATOR = "Atelier Frame Studio";
 const APP_PACKAGE_ID = "com.atelierframe.studio";
 

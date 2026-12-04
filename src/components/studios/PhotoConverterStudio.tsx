@@ -1,15 +1,17 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Download, RefreshCw, Loader2 } from "lucide-react";
 import { MediaDropPrompt } from "../MediaDropPrompt";
 import { SplitCompareCanvas } from "../SplitCompareCanvas";
 import { convertImageFormat } from "../../services/imageEngine";
 import { formatBytes, triggerFileDownload } from "../../services/runtimeBridge";
-import { ExportJob, WorkspaceMedia } from "../../types/studio";
+import { EditorExitGuard, ExportJob, WorkspaceMedia } from "../../types/studio";
 
 interface PhotoConverterStudioProps {
   media: WorkspaceMedia | null;
   onMediaChange: (m: WorkspaceMedia | null) => void;
   onExportComplete: (job: ExportJob) => void;
+  registerExitGuard?: (guard: EditorExitGuard | null) => void;
+  confirmIfDirty?: (action: () => void) => void;
 }
 
 const FORMATS: Array<{ id: "png" | "jpeg" | "webp" | "bmp" | "ico"; label: string; note: string }> = [
@@ -24,6 +26,8 @@ export const PhotoConverterStudio: React.FC<PhotoConverterStudioProps> = ({
   media,
   onMediaChange,
   onExportComplete,
+  registerExitGuard,
+  confirmIfDirty,
 }) => {
   const [targetFormat, setTargetFormat] = useState<"png" | "jpeg" | "webp" | "bmp" | "ico">("webp");
   const [quality, setQuality] = useState(86);
@@ -36,6 +40,11 @@ export const PhotoConverterStudio: React.FC<PhotoConverterStudioProps> = ({
     mimeType: string;
   } | null>(null);
   const [converting, setConverting] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+
+  useEffect(() => {
+    setHasUnsavedChanges(false);
+  }, [media?.id]);
 
   useEffect(() => {
     if (!media || media.kind !== "image") return;
@@ -61,6 +70,54 @@ export const PhotoConverterStudio: React.FC<PhotoConverterStudioProps> = ({
     };
   }, [media, targetFormat, quality, maxWidth]);
 
+  const handleExport = useCallback(async (): Promise<boolean> => {
+    if (!media || media.kind !== "image" || !preview) return false;
+    const base = media.name.replace(/\.[^/.]+$/, "");
+    const ext = targetFormat === "jpeg" ? "jpg" : targetFormat;
+    const fileName = `${base}.${ext}`;
+    await triggerFileDownload(preview.dataUrl, fileName);
+    onExportComplete({
+      id: `job-${Date.now()}`,
+      toolId: "photo-convert",
+      toolName: "Photo Converter",
+      fileName,
+      mimeType: preview.mimeType,
+      originalBytes: media.sizeBytes,
+      outputBytes: preview.sizeBytes,
+      dataUrl: preview.dataUrl,
+      createdAt: Date.now(),
+    });
+    setHasUnsavedChanges(false);
+    return true;
+  }, [media, onExportComplete, preview, targetFormat]);
+
+  const handleDiscard = useCallback(() => {
+    setPreview(null);
+    setHasUnsavedChanges(false);
+    onMediaChange(null);
+  }, [onMediaChange]);
+
+  const isDirty = Boolean(media && media.kind === "image" && preview && hasUnsavedChanges);
+
+  useEffect(() => {
+    if (!registerExitGuard) return;
+    registerExitGuard(
+      isDirty
+        ? {
+            isDirty: true,
+            editorName: "Konversi Foto",
+            title: "Simpan atau Buang Hasil Konversi?",
+            description: `Hasil konversi ${targetFormat.toUpperCase()} untuk "${media?.name || "foto"}" belum disimpan.`,
+            saveLabel: `Simpan ${targetFormat.toUpperCase()}`,
+            discardLabel: "Buang Perubahan",
+            onSave: handleExport,
+            onDiscard: handleDiscard,
+          }
+        : null
+    );
+    return () => registerExitGuard(null);
+  }, [registerExitGuard, isDirty, media?.name, targetFormat, handleExport, handleDiscard]);
+
   if (!media || media.kind !== "image") {
     return (
       <MediaDropPrompt
@@ -76,25 +133,6 @@ export const PhotoConverterStudio: React.FC<PhotoConverterStudioProps> = ({
     preview && media.sizeBytes > 0
       ? Math.round(((media.sizeBytes - preview.sizeBytes) / media.sizeBytes) * 100)
       : 0;
-
-  const handleExport = () => {
-    if (!preview) return;
-    const base = media.name.replace(/\.[^/.]+$/, "");
-    const ext = targetFormat === "jpeg" ? "jpg" : targetFormat;
-    const fileName = `${base}.${ext}`;
-    triggerFileDownload(preview.dataUrl, fileName);
-    onExportComplete({
-      id: `job-${Date.now()}`,
-      toolId: "photo-convert",
-      toolName: "Photo Converter",
-      fileName,
-      mimeType: preview.mimeType,
-      originalBytes: media.sizeBytes,
-      outputBytes: preview.sizeBytes,
-      dataUrl: preview.dataUrl,
-      createdAt: Date.now(),
-    });
-  };
 
   return (
     <div className="flex-1 flex flex-col lg:flex-row min-h-0">
@@ -120,7 +158,9 @@ export const PhotoConverterStudio: React.FC<PhotoConverterStudioProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => onMediaChange(null)}
+            onClick={() =>
+              confirmIfDirty ? confirmIfDirty(() => onMediaChange(null)) : onMediaChange(null)
+            }
             className="min-h-[40px] px-3 rounded-md border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -136,7 +176,10 @@ export const PhotoConverterStudio: React.FC<PhotoConverterStudioProps> = ({
               <button
                 key={f.id}
                 type="button"
-                onClick={() => setTargetFormat(f.id)}
+                onClick={() => {
+                  setTargetFormat(f.id);
+                  setHasUnsavedChanges(true);
+                }}
                 className={`w-full min-h-[44px] px-3 rounded-lg border flex items-center justify-between text-left transition-colors ${
                   targetFormat === f.id
                     ? "border-[#E85D2A] bg-[#E85D2A]/15 text-[#F2F0EB]"
@@ -161,7 +204,10 @@ export const PhotoConverterStudio: React.FC<PhotoConverterStudioProps> = ({
               min={20}
               max={100}
               value={quality}
-              onChange={(e) => setQuality(Number(e.target.value))}
+              onChange={(e) => {
+                setQuality(Number(e.target.value));
+                setHasUnsavedChanges(true);
+              }}
               className="w-full accent-[#E85D2A] h-9"
             />
           </div>
@@ -172,7 +218,10 @@ export const PhotoConverterStudio: React.FC<PhotoConverterStudioProps> = ({
             <label className="block text-xs font-medium text-[#F2F0EB]">Lebar Maksimal (0 = Asli)</label>
             <select
               value={maxWidth}
-              onChange={(e) => setMaxWidth(Number(e.target.value))}
+              onChange={(e) => {
+                setMaxWidth(Number(e.target.value));
+                setHasUnsavedChanges(true);
+              }}
               className="w-full min-h-[42px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs font-mono-tabular text-[#F2F0EB]"
             >
               <option value={0}>Asli ({media.width || "Otomatis"} px)</option>
@@ -208,7 +257,7 @@ export const PhotoConverterStudio: React.FC<PhotoConverterStudioProps> = ({
         <button
           type="button"
           disabled={converting || !preview}
-          onClick={handleExport}
+          onClick={() => void handleExport()}
           className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] font-semibold text-sm flex items-center justify-center gap-2 whitespace-nowrap"
         >
           {converting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}

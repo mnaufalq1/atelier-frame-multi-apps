@@ -7,6 +7,7 @@ import { QueueView } from "./components/QueueView";
 import { HistoryView } from "./components/HistoryView";
 import { OpeningSplash } from "./components/OpeningSplash";
 import { SettingsView } from "./components/SettingsView";
+import { EditorExitConfirmModal } from "./components/EditorExitConfirmModal";
 import { PhotoHdStudio } from "./components/studios/PhotoHdStudio";
 import { BgEraserStudio } from "./components/studios/BgEraserStudio";
 import { PhotoStudio } from "./components/studios/PhotoStudio";
@@ -26,7 +27,15 @@ import {
   subscribeQueueTasks,
   subscribeSaveToast,
 } from "./services/runtimeBridge";
-import { ExportJob, QueueTaskItem, SaveToastState, SettingsSectionId, ToolId, WorkspaceMedia } from "./types/studio";
+import {
+  EditorExitGuard,
+  ExportJob,
+  QueueTaskItem,
+  SaveToastState,
+  SettingsSectionId,
+  ToolId,
+  WorkspaceMedia,
+} from "./types/studio";
 
 const SETTINGS_SECTION_TITLES: Record<SettingsSectionId, string> = {
   system: "Sistem & Perangkat",
@@ -49,6 +58,7 @@ export default function App() {
   const prefersReducedMotion = useReducedMotion();
   const [activeTool, setActiveTool] = useState<ToolId>("dashboard");
   const [activeImageMedia, setActiveImageMedia] = useState<WorkspaceMedia | null>(null);
+  const [activeStickerMedia, setActiveStickerMedia] = useState<WorkspaceMedia | null>(null);
   const [activeVideoMedia, setActiveVideoMedia] = useState<WorkspaceMedia | null>(null);
   const [activeDocMedia, setActiveDocMedia] = useState<WorkspaceMedia | null>(null);
   const [exportHistory, setExportHistory] = useState<ExportJob[]>(() => loadExportHistory());
@@ -60,11 +70,16 @@ export default function App() {
   const [splashVisible, setSplashVisible] = useState<boolean>(() => shouldShowInitialSplash());
   const [exitToastVisible, setExitToastVisible] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(null);
+  const [leaveModalOpen, setLeaveModalOpen] = useState(false);
+  const [leaveSaving, setLeaveSaving] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
 
   const toolHistoryRef = useRef<ToolId[]>(["dashboard"]);
   const lastHomeBackAtRef = useRef<number>(0);
   const exitToastTimerRef = useRef<number | null>(null);
   const saveToastTimerRef = useRef<number | null>(null);
+  const editorGuardRef = useRef<EditorExitGuard | null>(null);
+  const pendingLeaveActionRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     void getRuntimeInfo()
@@ -152,7 +167,69 @@ export default function App() {
     }
   }, [dismissExitToast]);
 
-  const navigateToTool = useCallback(
+  const registerExitGuard = useCallback((guard: EditorExitGuard | null) => {
+    editorGuardRef.current = guard;
+  }, []);
+
+  const requestProtectedAction = useCallback((action: () => void, bypassGuard = false) => {
+    const guard = editorGuardRef.current;
+    if (!bypassGuard && guard?.isDirty) {
+      pendingLeaveActionRef.current = action;
+      setLeaveError(null);
+      setLeaveModalOpen(true);
+      return;
+    }
+    action();
+  }, []);
+
+  const handleConfirmLeaveSave = useCallback(async () => {
+    const guard = editorGuardRef.current;
+    const action = pendingLeaveActionRef.current;
+    if (!guard) {
+      pendingLeaveActionRef.current = null;
+      setLeaveModalOpen(false);
+      action?.();
+      return;
+    }
+
+    setLeaveSaving(true);
+    setLeaveError(null);
+    try {
+      const ok = await guard.onSave();
+      if (!ok) {
+        setLeaveError(`Gagal menyimpan hasil di ${guard.editorName}.`);
+        return;
+      }
+      pendingLeaveActionRef.current = null;
+      setLeaveModalOpen(false);
+      editorGuardRef.current = null;
+      action?.();
+    } catch (err) {
+      setLeaveError(err instanceof Error ? err.message : "Gagal menyimpan perubahan.");
+    } finally {
+      setLeaveSaving(false);
+    }
+  }, []);
+
+  const handleConfirmLeaveDiscard = useCallback(() => {
+    const guard = editorGuardRef.current;
+    const action = pendingLeaveActionRef.current;
+    pendingLeaveActionRef.current = null;
+    setLeaveError(null);
+    setLeaveModalOpen(false);
+    editorGuardRef.current = null;
+    guard?.onDiscard();
+    action?.();
+  }, []);
+
+  const handleCancelLeave = useCallback(() => {
+    if (leaveSaving) return;
+    pendingLeaveActionRef.current = null;
+    setLeaveError(null);
+    setLeaveModalOpen(false);
+  }, [leaveSaving]);
+
+  const performNavigateToTool = useCallback(
     (tool: ToolId) => {
       dismissExitToast();
       setMobileToolsOpen(false);
@@ -188,6 +265,23 @@ export default function App() {
     [activeTool, dismissExitToast]
   );
 
+  const navigateToTool = useCallback(
+    (tool: ToolId, bypassGuard = false) => {
+      if (tool === "settings" && activeTool === "settings") {
+        setSettingsSection(null);
+        setMobileToolsOpen(false);
+        return;
+      }
+      if (tool === activeTool) {
+        setMobileToolsOpen(false);
+        return;
+      }
+      setMobileToolsOpen(false);
+      requestProtectedAction(() => performNavigateToTool(tool), bypassGuard);
+    },
+    [activeTool, performNavigateToTool, requestProtectedAction]
+  );
+
   const navigateToSettingsSection = useCallback(
     (section: SettingsSectionId | null) => {
       dismissExitToast();
@@ -203,11 +297,21 @@ export default function App() {
     [dismissExitToast]
   );
 
-  // Step-by-step back navigation: Mobile Studios Sheet -> Settings Sub-page -> Visited Pages -> Double-Back Exit at Home
+  // Step-by-step back navigation: Mobile Studios Sheet -> Save/Discard Modal -> Settings Sub-page -> Visited Pages -> Double-Back Exit at Home
   const handleBackNavigation = useCallback(
-    (allowExitAtHome: boolean) => {
+    (allowExitAtHome: boolean, skipEditorGuard = false) => {
       if (mobileToolsOpen) {
         setMobileToolsOpen(false);
+        return;
+      }
+
+      if (leaveModalOpen) {
+        handleCancelLeave();
+        return;
+      }
+
+      if (!skipEditorGuard && editorGuardRef.current?.isDirty) {
+        requestProtectedAction(() => handleBackRef.current(allowExitAtHome, true));
         return;
       }
 
@@ -246,7 +350,18 @@ export default function App() {
         triggerExitPrompt();
       }
     },
-    [activeTool, dismissExitToast, exitNativeApp, exitToastVisible, mobileToolsOpen, settingsSection, triggerExitPrompt]
+    [
+      activeTool,
+      dismissExitToast,
+      exitNativeApp,
+      exitToastVisible,
+      handleCancelLeave,
+      leaveModalOpen,
+      mobileToolsOpen,
+      requestProtectedAction,
+      settingsSection,
+      triggerExitPrompt,
+    ]
   );
 
   const handleBackRef = useRef(handleBackNavigation);
@@ -296,9 +411,9 @@ export default function App() {
     const onPopState = () => {
       const atHomeWithNoModals =
         !mobileToolsOpen && toolHistoryRef.current.length <= 1 && activeTool === "dashboard";
-      if (atHomeWithNoModals) {
+      if (atHomeWithNoModals || (!mobileToolsOpen && !leaveModalOpen && editorGuardRef.current?.isDirty)) {
         try {
-          window.history.pushState({ atelierTool: "dashboard" }, "");
+          window.history.pushState({ atelierTool: activeTool }, "");
         } catch {
           // ignore
         }
@@ -308,11 +423,13 @@ export default function App() {
 
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [activeTool, mobileToolsOpen]);
+  }, [activeTool, leaveModalOpen, mobileToolsOpen]);
 
-  const handleLaunchTool = (tool: ToolId, media?: WorkspaceMedia) => {
+  const handleLaunchTool = (tool: ToolId, media?: WorkspaceMedia, bypassGuard = false) => {
     if (media) {
-      if (media.kind === "image") {
+      if (tool === "wa-sticker") {
+        setActiveStickerMedia(media);
+      } else if (media.kind === "image") {
         setActiveImageMedia(media);
         if (tool === "pdf-maker" || tool === "file-optimizer") {
           setActiveDocMedia(media);
@@ -323,7 +440,7 @@ export default function App() {
         setActiveDocMedia(media);
       }
     }
-    navigateToTool(tool);
+    navigateToTool(tool, bypassGuard);
   };
 
   const handleExportComplete = (job: ExportJob) => {
@@ -349,7 +466,9 @@ export default function App() {
             media={activeImageMedia}
             onMediaChange={setActiveImageMedia}
             onExportComplete={handleExportComplete}
-            onSendToTool={handleLaunchTool}
+            onSendToTool={(tool, m) => handleLaunchTool(tool, m, true)}
+            registerExitGuard={registerExitGuard}
+            confirmIfDirty={requestProtectedAction}
           />
         );
       case "bg-eraser":
@@ -358,7 +477,9 @@ export default function App() {
             media={activeImageMedia}
             onMediaChange={setActiveImageMedia}
             onExportComplete={handleExportComplete}
-            onSendToTool={handleLaunchTool}
+            onSendToTool={(tool, m) => handleLaunchTool(tool, m, true)}
+            registerExitGuard={registerExitGuard}
+            confirmIfDirty={requestProtectedAction}
           />
         );
       case "photo-studio":
@@ -367,6 +488,9 @@ export default function App() {
             media={activeImageMedia}
             onMediaChange={setActiveImageMedia}
             onExportComplete={handleExportComplete}
+            onBack={() => handleBackNavigation(false)}
+            registerExitGuard={registerExitGuard}
+            confirmIfDirty={requestProtectedAction}
           />
         );
       case "photo-convert":
@@ -375,14 +499,18 @@ export default function App() {
             media={activeImageMedia}
             onMediaChange={setActiveImageMedia}
             onExportComplete={handleExportComplete}
+            registerExitGuard={registerExitGuard}
+            confirmIfDirty={requestProtectedAction}
           />
         );
       case "wa-sticker":
         return (
           <WaStickerStudio
-            media={activeImageMedia}
-            onMediaChange={setActiveImageMedia}
+            media={activeStickerMedia}
+            onMediaChange={setActiveStickerMedia}
             onExportComplete={handleExportComplete}
+            registerExitGuard={registerExitGuard}
+            confirmIfDirty={requestProtectedAction}
           />
         );
       case "video-studio":
@@ -391,6 +519,8 @@ export default function App() {
             media={activeVideoMedia}
             onMediaChange={setActiveVideoMedia}
             onExportComplete={handleExportComplete}
+            onBack={() => handleBackNavigation(false)}
+            registerExitGuard={registerExitGuard}
           />
         );
       case "video-convert":
@@ -399,20 +529,36 @@ export default function App() {
             media={activeVideoMedia}
             onMediaChange={setActiveVideoMedia}
             onExportComplete={handleExportComplete}
+            registerExitGuard={registerExitGuard}
+            confirmIfDirty={requestProtectedAction}
           />
         );
       case "video-downloader":
         return (
           <VideoDownloaderStudio
             onExportComplete={handleExportComplete}
-            onSendToVideoStudio={(media) => handleLaunchTool("video-studio", media)}
+            onSendToVideoStudio={(media) => handleLaunchTool("video-studio", media, true)}
             onOpenSettings={() => navigateToTool("settings")}
           />
         );
       case "pdf-maker":
-        return <PdfMakerStudio initialMedia={activeDocMedia} onExportComplete={handleExportComplete} />;
+        return (
+          <PdfMakerStudio
+            initialMedia={activeDocMedia}
+            onClearInitialMedia={() => setActiveDocMedia(null)}
+            onExportComplete={handleExportComplete}
+            registerExitGuard={registerExitGuard}
+          />
+        );
       case "file-optimizer":
-        return <FileOptimizerStudio initialMedia={activeDocMedia} onExportComplete={handleExportComplete} />;
+        return (
+          <FileOptimizerStudio
+            initialMedia={activeDocMedia}
+            onClearInitialMedia={() => setActiveDocMedia(null)}
+            onExportComplete={handleExportComplete}
+            registerExitGuard={registerExitGuard}
+          />
+        );
       case "queue":
         return (
           <QueueView
@@ -445,6 +591,9 @@ export default function App() {
 
   const pageTitleOverride =
     activeTool === "settings" && settingsSection ? SETTINGS_SECTION_TITLES[settingsSection] : undefined;
+  const hideMobileChrome =
+    (activeTool === "photo-studio" && activeImageMedia?.kind === "image") ||
+    (activeTool === "video-studio" && activeVideoMedia?.kind === "video");
 
   return (
     <>
@@ -453,6 +602,7 @@ export default function App() {
         onSelectTool={navigateToTool}
         onBack={() => handleBackNavigation(false)}
         pageTitleOverride={pageTitleOverride}
+        hideMobileChrome={hideMobileChrome}
         mobileToolsOpen={mobileToolsOpen}
         onMobileToolsOpenChange={setMobileToolsOpen}
         activeQueueCount={activeQueueCount}
@@ -541,6 +691,16 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <EditorExitConfirmModal
+        open={leaveModalOpen}
+        guard={editorGuardRef.current}
+        saving={leaveSaving}
+        error={leaveError}
+        onSaveAndLeave={() => void handleConfirmLeaveSave()}
+        onDiscardAndLeave={handleConfirmLeaveDiscard}
+        onCancel={handleCancelLeave}
+      />
 
       <OpeningSplash
         visible={splashVisible}

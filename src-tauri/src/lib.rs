@@ -592,6 +592,8 @@ async fn transcode_video_base64(
     input_ext: String,
     target_format: String,
     bitrate_kbps: Option<u32>,
+    fps: Option<u32>,
+    exact_duration_sec: Option<f64>,
 ) -> Result<TranscodedVideoResult, String> {
     let clean = base64_data
         .split(',')
@@ -616,9 +618,17 @@ async fn transcode_video_base64(
     fs::write(&in_path, &input_bytes)
         .map_err(|e| format!("Failed to write temp video: {e}"))?;
 
-    let kbps = bitrate_kbps.unwrap_or(2500).clamp(500, 12000);
-    let ffmpeg_args = if safe_out_ext.eq_ignore_ascii_case("mp4") {
+    let kbps = bitrate_kbps.unwrap_or(7500).clamp(500, 35000);
+    let max_rate = ((kbps as f64) * 1.4).round() as u32;
+    let buf_size = kbps * 2;
+    let target_fps = if fps == Some(60) { 60 } else { 30 };
+
+    let mut ffmpeg_args = if safe_out_ext.eq_ignore_ascii_case("mp4") {
         vec![
+            "-r".to_string(),
+            target_fps.to_string(),
+            "-vsync".to_string(),
+            "cfr".to_string(),
             "-c:v".to_string(),
             "libx264".to_string(),
             "-preset".to_string(),
@@ -627,16 +637,42 @@ async fn transcode_video_base64(
             "yuv420p".to_string(),
             "-b:v".to_string(),
             format!("{kbps}k"),
+            "-maxrate".to_string(),
+            format!("{max_rate}k"),
+            "-bufsize".to_string(),
+            format!("{buf_size}k"),
             "-c:a".to_string(),
             "aac".to_string(),
             "-b:a".to_string(),
             "192k".to_string(),
+            "-ar".to_string(),
+            "48000".to_string(),
+            "-shortest".to_string(),
             "-movflags".to_string(),
             "+faststart".to_string(),
         ]
     } else {
-        vec!["-b:v".to_string(), format!("{kbps}k")]
+        vec![
+            "-r".to_string(),
+            target_fps.to_string(),
+            "-vsync".to_string(),
+            "cfr".to_string(),
+            "-b:v".to_string(),
+            format!("{kbps}k"),
+            "-maxrate".to_string(),
+            format!("{max_rate}k"),
+            "-bufsize".to_string(),
+            format!("{buf_size}k"),
+            "-shortest".to_string(),
+        ]
     };
+
+    if let Some(dur) = exact_duration_sec {
+        if dur.is_finite() && dur > 0.1 && dur < 7200.0 {
+            ffmpeg_args.push("-t".to_string());
+            ffmpeg_args.push(format!("{dur:.3}"));
+        }
+    }
 
     let convert_res = convert_video_ffmpeg(
         app,

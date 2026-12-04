@@ -1,20 +1,24 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Download, RefreshCw, Loader2 } from "lucide-react";
 import { MediaDropPrompt } from "../MediaDropPrompt";
 import { exportEditedVideo } from "../../services/videoEngine";
 import { formatBytes, triggerFileDownload } from "../../services/runtimeBridge";
-import { ExportJob, WorkspaceMedia } from "../../types/studio";
+import { EditorExitGuard, ExportJob, WorkspaceMedia } from "../../types/studio";
 
 interface VideoConverterStudioProps {
   media: WorkspaceMedia | null;
   onMediaChange: (m: WorkspaceMedia | null) => void;
   onExportComplete: (job: ExportJob) => void;
+  registerExitGuard?: (guard: EditorExitGuard | null) => void;
+  confirmIfDirty?: (action: () => void) => void;
 }
 
 export const VideoConverterStudio: React.FC<VideoConverterStudioProps> = ({
   media,
   onMediaChange,
   onExportComplete,
+  registerExitGuard,
+  confirmIfDirty,
 }) => {
   const [targetFormat, setTargetFormat] = useState<"mp4" | "webm" | "gif" | "wav">("mp4");
   const [maxWidth, setMaxWidth] = useState<number>(1280);
@@ -27,7 +31,61 @@ export const VideoConverterStudio: React.FC<VideoConverterStudioProps> = ({
     ext: string;
     sizeBytes: number;
   } | null>(null);
+  const [savedConverted, setSavedConverted] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setConvertedPreview(null);
+    setSavedConverted(false);
+    setError(null);
+  }, [media?.id]);
+
+  const handleSaveConverted = useCallback(async (): Promise<boolean> => {
+    if (!media || media.kind !== "video" || !convertedPreview) return false;
+    const base = media.name.replace(/\.[^/.]+$/, "");
+    const fileName = `${base}_converted.${convertedPreview.ext}`;
+    await triggerFileDownload(convertedPreview.dataUrl, fileName);
+    onExportComplete({
+      id: `job-${Date.now()}`,
+      toolId: "video-convert",
+      toolName: "Video Converter",
+      fileName,
+      mimeType: convertedPreview.mimeType,
+      originalBytes: media.sizeBytes,
+      outputBytes: convertedPreview.sizeBytes,
+      dataUrl: convertedPreview.dataUrl,
+      createdAt: Date.now(),
+    });
+    setSavedConverted(true);
+    return true;
+  }, [convertedPreview, media, onExportComplete]);
+
+  const handleDiscard = useCallback(() => {
+    setConvertedPreview(null);
+    setSavedConverted(false);
+    onMediaChange(null);
+  }, [onMediaChange]);
+
+  const isDirty = Boolean(media && media.kind === "video" && convertedPreview && !savedConverted);
+
+  useEffect(() => {
+    if (!registerExitGuard) return;
+    registerExitGuard(
+      isDirty && convertedPreview
+        ? {
+            isDirty: true,
+            editorName: "Konversi Video",
+            title: "Simpan atau Buang Hasil Konversi Video?",
+            description: `Hasil konversi ${convertedPreview.ext.toUpperCase()} untuk "${media?.name || "video"}" belum disimpan.`,
+            saveLabel: `Simpan ${convertedPreview.ext.toUpperCase()}`,
+            discardLabel: "Buang Hasil",
+            onSave: handleSaveConverted,
+            onDiscard: handleDiscard,
+          }
+        : null
+    );
+    return () => registerExitGuard(null);
+  }, [registerExitGuard, isDirty, convertedPreview, media?.name, handleSaveConverted, handleDiscard]);
 
   if (!media || media.kind !== "video") {
     return (
@@ -37,6 +95,7 @@ export const VideoConverterStudio: React.FC<VideoConverterStudioProps> = ({
         description="Ubah video ke MP4 universal, WebM, animasi GIF, atau ekstrak audio WAV dengan pratinjau langsung sebelum menyimpan."
         onMediaLoaded={(m) => {
           setConvertedPreview(null);
+          setSavedConverted(false);
           onMediaChange(m);
         }}
       />
@@ -78,29 +137,12 @@ export const VideoConverterStudio: React.FC<VideoConverterStudioProps> = ({
         ext: res.ext,
         sizeBytes: res.blob.size,
       });
+      setSavedConverted(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Konversi gagal.");
     } finally {
       setConverting(false);
     }
-  };
-
-  const handleSaveConverted = () => {
-    if (!convertedPreview) return;
-    const base = media.name.replace(/\.[^/.]+$/, "");
-    const fileName = `${base}_converted.${convertedPreview.ext}`;
-    triggerFileDownload(convertedPreview.dataUrl, fileName);
-    onExportComplete({
-      id: `job-${Date.now()}`,
-      toolId: "video-convert",
-      toolName: "Video Converter",
-      fileName,
-      mimeType: convertedPreview.mimeType,
-      originalBytes: media.sizeBytes,
-      outputBytes: convertedPreview.sizeBytes,
-      dataUrl: convertedPreview.dataUrl,
-      createdAt: Date.now(),
-    });
   };
 
   return (
@@ -159,8 +201,16 @@ export const VideoConverterStudio: React.FC<VideoConverterStudioProps> = ({
           <button
             type="button"
             onClick={() => {
-              setConvertedPreview(null);
-              onMediaChange(null);
+              const resetAction = () => {
+                setConvertedPreview(null);
+                setSavedConverted(false);
+                onMediaChange(null);
+              };
+              if (confirmIfDirty) {
+                confirmIfDirty(resetAction);
+              } else {
+                resetAction();
+              }
             }}
             className="min-h-[40px] px-3 rounded-md border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
@@ -279,7 +329,7 @@ export const VideoConverterStudio: React.FC<VideoConverterStudioProps> = ({
           {convertedPreview && (
             <button
               type="button"
-              onClick={handleSaveConverted}
+              onClick={() => void handleSaveConverted()}
               className="w-full min-h-[46px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] font-semibold text-sm flex items-center justify-center gap-2 whitespace-nowrap"
             >
               <Download className="w-4 h-4" />

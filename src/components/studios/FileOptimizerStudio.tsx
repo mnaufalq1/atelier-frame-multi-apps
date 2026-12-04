@@ -1,16 +1,23 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Plus, Trash2, Loader2, Package, Eye } from "lucide-react";
 import { SAMPLE_IMAGES, loadSampleAsWorkspaceMedia } from "../../data/samples";
 import { OptimizeCandidate, buildOptimizedZip, optimizeSingleAsset } from "../../services/optimizerEngine";
 import { fileToWorkspaceMedia, formatBytes, triggerFileDownload } from "../../services/runtimeBridge";
-import { ExportJob, WorkspaceMedia } from "../../types/studio";
+import { EditorExitGuard, ExportJob, WorkspaceMedia } from "../../types/studio";
 
 interface FileOptimizerStudioProps {
   initialMedia: WorkspaceMedia | null;
+  onClearInitialMedia?: () => void;
   onExportComplete: (job: ExportJob) => void;
+  registerExitGuard?: (guard: EditorExitGuard | null) => void;
 }
 
-export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initialMedia, onExportComplete }) => {
+export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({
+  initialMedia,
+  onClearInitialMedia,
+  onExportComplete,
+  registerExitGuard,
+}) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [items, setItems] = useState<OptimizeCandidate[]>([]);
   const [imageFormat, setImageFormat] = useState<"webp" | "jpeg" | "png">("webp");
@@ -18,11 +25,13 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
   const [maxWidth, setMaxWidth] = useState(1600);
   const [running, setRunning] = useState(false);
   const [selectedPreviewId, setSelectedPreviewId] = useState<string | null>(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
   useEffect(() => {
     if (!initialMedia || initialMedia.kind === "video") return;
     setItems((prev) => {
       if (prev.some((x) => x.id === initialMedia.id)) return prev;
+      setHasUnsavedChanges(true);
       return [
         ...prev,
         {
@@ -53,7 +62,10 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
         rawBytes: m.kind === "pdf" ? await file.arrayBuffer() : undefined,
       });
     }
-    setItems((prev) => [...prev, ...next]);
+    if (next.length > 0) {
+      setItems((prev) => [...prev, ...next]);
+      setHasUnsavedChanges(true);
+    }
   };
 
   const handleLoadSamples = async () => {
@@ -69,6 +81,7 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
         dataUrl: m.dataUrl,
       })),
     ]);
+    setHasUnsavedChanges(true);
   };
 
   // Run live optimization preview whenever settings or items change
@@ -100,12 +113,12 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
 
   const previewItem = items.find((i) => i.id === selectedPreviewId) || items[0] || null;
 
-  const handleDownloadBatchZip = async () => {
-    if (items.length === 0) return;
+  const handleDownloadBatchZip = useCallback(async (): Promise<boolean> => {
+    if (items.length === 0) return false;
     const zipBlob = await buildOptimizedZip(items, imageFormat);
     const url = URL.createObjectURL(zipBlob);
     const fileName = `atelier_optimized_${items.length}_files.zip`;
-    triggerFileDownload(url, fileName);
+    await triggerFileDownload(url, fileName);
     onExportComplete({
       id: `job-${Date.now()}`,
       toolId: "file-optimizer",
@@ -117,7 +130,37 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
       dataUrl: "",
       createdAt: Date.now(),
     });
-  };
+    setHasUnsavedChanges(false);
+    return true;
+  }, [imageFormat, items, onExportComplete, totalOrig]);
+
+  const handleDiscard = useCallback(() => {
+    setItems([]);
+    setSelectedPreviewId(null);
+    setHasUnsavedChanges(false);
+    onClearInitialMedia?.();
+  }, [onClearInitialMedia]);
+
+  const isDirty = Boolean(items.length > 0 && hasUnsavedChanges);
+
+  useEffect(() => {
+    if (!registerExitGuard) return;
+    registerExitGuard(
+      isDirty
+        ? {
+            isDirty: true,
+            editorName: "Pengoptimal Berkas",
+            title: "Simpan atau Buang Antrean Berkas?",
+            description: `${items.length} berkas hasil kompresi belum disimpan ke perangkat.`,
+            saveLabel: "Simpan Batch ZIP",
+            discardLabel: "Buang Antrean",
+            onSave: handleDownloadBatchZip,
+            onDiscard: handleDiscard,
+          }
+        : null
+    );
+    return () => registerExitGuard(null);
+  }, [registerExitGuard, isDirty, items.length, handleDownloadBatchZip, handleDiscard]);
 
   return (
     <div className="flex-1 flex flex-col lg:flex-row min-h-0">
@@ -284,7 +327,10 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
               <button
                 key={fmt}
                 type="button"
-                onClick={() => setImageFormat(fmt)}
+                onClick={() => {
+                  setImageFormat(fmt);
+                  if (items.length > 0) setHasUnsavedChanges(true);
+                }}
                 className={`min-h-[40px] rounded-md border text-xs font-semibold uppercase ${
                   imageFormat === fmt
                     ? "border-[#E85D2A] bg-[#E85D2A]/20 text-[#F2F0EB]"
@@ -307,7 +353,10 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
             min={30}
             max={98}
             value={quality}
-            onChange={(e) => setQuality(Number(e.target.value))}
+            onChange={(e) => {
+              setQuality(Number(e.target.value));
+              if (items.length > 0) setHasUnsavedChanges(true);
+            }}
             className="w-full accent-[#E85D2A] h-9"
           />
         </div>
@@ -316,7 +365,10 @@ export const FileOptimizerStudio: React.FC<FileOptimizerStudioProps> = ({ initia
           <label className="block text-xs font-medium text-[#F2F0EB] mb-1">Lebar Maksimal Gambar</label>
           <select
             value={maxWidth}
-            onChange={(e) => setMaxWidth(Number(e.target.value))}
+            onChange={(e) => {
+              setMaxWidth(Number(e.target.value));
+              if (items.length > 0) setHasUnsavedChanges(true);
+            }}
             className="w-full min-h-[42px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs font-mono-tabular text-[#F2F0EB]"
           >
             <option value={2560}>2560 px (QHD)</option>
