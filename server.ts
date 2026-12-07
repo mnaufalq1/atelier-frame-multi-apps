@@ -45,18 +45,41 @@ function createAiClient(apiKey: string): GoogleGenAI {
   });
 }
 
-function extractErrorDetails(err: unknown): { status: number; message: string } {
+function extractErrorDetails(err: unknown): { status: number; code: string; message: string } {
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes("403") || raw.includes("PERMISSION_DENIED")) {
-    return { status: 403, message: "API key lacks permission or billing access for this model. Check your Gemini API key in Settings." };
+    return {
+      status: 403,
+      code: "PERMISSION_DENIED",
+      message: "Kode API tidak memiliki izin atau akses penagihan untuk model ini. Periksa kode API di Pengaturan AI.",
+    };
   }
   if (raw.includes("400") || raw.includes("API_KEY_INVALID")) {
-    return { status: 400, message: "The provided Gemini API key is invalid. Verify your key in Settings." };
+    return {
+      status: 400,
+      code: "INVALID_API_KEY",
+      message: "Kode API Gemini tidak valid. Periksa kembali kode API di Pengaturan AI.",
+    };
   }
   if (raw.includes("429") || raw.includes("RESOURCE_EXHAUSTED")) {
-    return { status: 429, message: "Rate limit or quota reached for this API key. Try a standard model or verify billing in Settings." };
+    return {
+      status: 429,
+      code: "QUOTA_EXHAUSTED",
+      message: "Batas penggunaan atau kuota kode API tercapai. Coba lagi sebentar atau pilih model Cepat.",
+    };
   }
-  return { status: 500, message: raw || "Unexpected AI service error." };
+  if (raw.includes("404") || raw.includes("NOT_FOUND")) {
+    return {
+      status: 404,
+      code: "MODEL_NOT_FOUND",
+      message: "Model AI yang dipilih tidak ditemukan atau tidak didukung. Pilih model lain di Pengaturan AI.",
+    };
+  }
+  return { status: 500, code: "AI_ERROR", message: raw || "Terjadi kesalahan layanan AI." };
+}
+
+function resolveTextModel(raw: unknown): "gemini-4-hydrogen" | "gemini-4-neon" {
+  return raw === "gemini-4-neon" ? "gemini-4-neon" : "gemini-4-hydrogen";
 }
 
 async function startServer() {
@@ -90,16 +113,17 @@ async function startServer() {
       res.status(400).json({
         ok: false,
         source,
-        message: "No Gemini API key configured. Enter your API key in Settings to enable AI features.",
+        code: "MISSING_API_KEY",
+        message: "Kode API Gemini belum tersedia. Masukkan kode API Anda di Pengaturan AI.",
       });
       return;
     }
 
-    const requestedModel = typeof req.body?.model === "string" ? req.body.model : "gemini-4-hydrogen";
+    const requestedModel = resolveTextModel(req.body?.model);
     try {
       const ai = createAiClient(key);
       const result = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+        model: requestedModel,
         contents: "Reply with exactly: OK",
       });
       res.json({
@@ -107,11 +131,19 @@ async function startServer() {
         source,
         model: requestedModel,
         reply: (result.text ?? "OK").trim(),
-        message: source === "custom" ? "Connected with your custom Settings API key." : "Connected with environment API key.",
+        message:
+          source === "custom"
+            ? `Terhubung menggunakan kode API kustom Anda (${requestedModel}).`
+            : `Terhubung melalui server studio bawaan (${requestedModel}).`,
       });
     } catch (err) {
       const details = extractErrorDetails(err);
-      res.status(details.status).json({ ok: false, source, message: details.message });
+      res.status(details.status).json({
+        ok: false,
+        source,
+        code: details.code,
+        message: details.message,
+      });
     }
   });
 
@@ -120,12 +152,14 @@ async function startServer() {
     const { key } = resolveApiKey(req);
     if (!key) {
       res.status(400).json({
-        error: "Gemini API key is not configured. Open Settings to enter your API key manually.",
+        code: "MISSING_API_KEY",
+        error: "Kode API Gemini belum tersedia. Buka Pengaturan AI untuk memasukkan kode API Anda.",
       });
       return;
     }
 
-    const { prompt, contextTool, imageBase64, mimeType, fileMeta } = req.body ?? {};
+    const { prompt, contextTool, imageBase64, mimeType, fileMeta, preferredModel } = req.body ?? {};
+    const validTextModel = resolveTextModel(preferredModel);
     try {
       const ai = createAiClient(key);
       const parts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }> = [];
@@ -152,7 +186,7 @@ async function startServer() {
       parts.push({ text: instructionPrompt });
 
       const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+        model: validTextModel,
         contents: { parts },
         config: {
           systemInstruction:
@@ -188,7 +222,7 @@ async function startServer() {
       res.json(parsed);
     } catch (err) {
       const details = extractErrorDetails(err);
-      res.status(details.status).json({ error: details.message });
+      res.status(details.status).json({ code: details.code, error: details.message });
     }
   });
 
@@ -197,14 +231,15 @@ async function startServer() {
     const { key } = resolveApiKey(req);
     if (!key) {
       res.status(400).json({
-        error: "Gemini API key is not configured. Open Settings to enter your API key manually.",
+        code: "MISSING_API_KEY",
+        error: "Kode API Gemini belum tersedia. Buka Pengaturan AI untuk memasukkan kode API Anda.",
       });
       return;
     }
 
     const { mode, imageBase64, mimeType, prompt, preferredModel, imageSize } = req.body ?? {};
     if (typeof imageBase64 !== "string" || !imageBase64) {
-      res.status(400).json({ error: "Source image data is required." });
+      res.status(400).json({ error: "Data gambar sumber diperlukan." });
       return;
     }
 
@@ -269,7 +304,10 @@ async function startServer() {
 
       if (!outputImageDataUrl) {
         res.status(502).json({
-          error: notes || "The model returned text without an edited image. Try refining your prompt or using the local Crisp engine.",
+          code: "AI_EMPTY_IMAGE",
+          error:
+            notes ||
+            "Model AI hanya mengembalikan teks tanpa gambar hasil. Coba foto lain atau gunakan mesin lokal.",
         });
         return;
       }
@@ -281,7 +319,7 @@ async function startServer() {
       });
     } catch (err) {
       const details = extractErrorDetails(err);
-      res.status(details.status).json({ error: details.message });
+      res.status(details.status).json({ code: details.code, error: details.message });
     }
   });
 

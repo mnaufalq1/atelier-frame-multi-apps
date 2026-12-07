@@ -60,6 +60,18 @@
   background-size: 22px 22px;
 }
 
+html[data-scroll-locked="true"],
+html[data-scroll-locked="true"] body {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
+
+html[data-scroll-locked="true"] [data-studio-main="true"],
+html[data-scroll-locked="true"] [data-studio-main="true"] .overflow-y-auto:not([data-modal-scroll="true"]) {
+  overflow-y: hidden !important;
+  overscroll-behavior: none !important;
+}
+
 .alpha-checkerboard {
   background-color: #1a1c20;
   background-image:

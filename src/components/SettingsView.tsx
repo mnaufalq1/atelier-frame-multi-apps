@@ -24,6 +24,7 @@ import {
   AppPermissionsStatus,
   checkAppPermissions,
   DEFAULT_SETTINGS,
+  hydrateSettingsFromNative,
   isTauriRuntime,
   loadSettings,
   requestAppPermissions,
@@ -51,7 +52,7 @@ const SECTION_HEADER_META: Record<SettingsSectionId, { title: string; subtitle: 
   },
   ai: {
     title: "AI & Server Pendamping",
-    subtitle: "Atur kunci API Gemini opsional, pilihan model, dan alamat server pendamping Anda.",
+    subtitle: "Atur kode API penyedia AI agar AI berjalan langsung di APK maupun Web, serta server pendamping opsional.",
   },
   export: {
     title: "Preferensi Ekspor",
@@ -90,6 +91,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ activeSection, onSel
   const [requestingPerm, setRequestingPerm] = useState(false);
 
   useEffect(() => {
+    void hydrateSettingsFromNative().then((hydrated) => {
+      setSettings(hydrated);
+    });
     if (!isTauriRuntime()) return;
     void checkAppPermissions().then(setPermStatus);
   }, []);
@@ -208,10 +212,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ activeSection, onSel
       ? `${telemetry.osName} (${telemetry.arch}) · Perangkat & pembaruan`
       : "Detail perangkat, izin akses, dan pembaruan";
 
-  const aiMenuSummary = [
-    settings.geminiApiKey.trim() ? "Kunci Gemini terpasang" : "Kunci Gemini opsional",
-    settings.companionServerUrl?.trim() ? "Server pendamping aktif" : "Mode bawaan perangkat",
-  ].join(" · ");
+  const hasApiKey = settings.geminiApiKey.trim().length > 8;
+  const hasCompanionUrl = Boolean(settings.companionServerUrl?.trim());
+  const inNativeRuntime = isTauriRuntime();
+
+  const aiMenuSummary = inNativeRuntime
+    ? [
+        hasApiKey ? "Kode API perangkat aktif" : "Kode API belum diisi",
+        hasCompanionUrl ? "Server pendamping aktif" : "Mode APK mandiri",
+      ].join(" · ")
+    : [
+        hasApiKey ? "Kode API kustom aktif" : "Server AI bawaan aktif",
+        hasCompanionUrl ? "Server pendamping aktif" : "Mode Web Studio",
+      ].join(" · ");
+
+  const aiModeTitle = inNativeRuntime
+    ? hasCompanionUrl
+      ? "Mode APK dengan Server Pendamping"
+      : "Mode APK Android Mandiri"
+    : "Mode Web Studio";
+
+  const aiModeDetail = inNativeRuntime
+    ? hasCompanionUrl
+      ? hasApiKey
+        ? "Mengutamakan server pendamping dengan cadangan otomatis kode API perangkat."
+        : "Terhubung melalui alamat server pendamping Anda."
+      : hasApiKey
+        ? "Terhubung langsung ke penyedia AI menggunakan kode API perangkat · tanpa server PC."
+        : "Isi kode API penyedia AI di bawah agar seluruh fitur AI aktif langsung di APK."
+    : hasApiKey
+      ? "Menggunakan kode API kustom Anda melalui server aplikasi."
+      : "Menggunakan layanan AI bawaan server aplikasi secara otomatis.";
 
   const exportMenuSummary = `${settings.defaultImageFormat.toUpperCase()} · Kualitas ${settings.defaultQuality}%`;
 
@@ -505,24 +536,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ activeSection, onSel
 
             {currentSection === "ai" && (
               <form onSubmit={handleSaveAiAndServer} className="space-y-6">
+                <section className="rounded-xl border border-[#2A2E35] bg-[#181A1E] p-4 sm:p-5 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#F2F0EB]">{aiModeTitle}</span>
+                    <span
+                      className={`text-xs font-medium ${
+                        !inNativeRuntime || hasApiKey || hasCompanionUrl ? "text-[#2E9E66]" : "text-[#E85D2A]"
+                      }`}
+                    >
+                      {!inNativeRuntime || hasApiKey || hasCompanionUrl ? "Siap digunakan" : "Perlu kode API"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#8E939E] leading-relaxed">{aiModeDetail}</p>
+                </section>
+
                 <section className="rounded-xl border border-[#2A2E35] bg-[#181A1E] p-5 space-y-4">
                   <div className="flex items-start gap-3">
                     <div className="w-10 h-10 rounded-lg bg-[#202328] border border-[#2A2E35] flex items-center justify-center text-[#E85D2A] shrink-0">
                       <KeyRound className="w-5 h-5" />
                     </div>
                     <div>
-                      <h2 className="text-base font-semibold text-[#F2F0EB]">Kunci API Gemini (Opsional)</h2>
+                      <h2 className="text-base font-semibold text-[#F2F0EB]">
+                        {inNativeRuntime ? "Kode API Penyedia AI (Gemini)" : "Kode API Penyedia AI (Opsional)"}
+                      </h2>
                       <p className="text-xs text-[#8E939E] mt-0.5 leading-relaxed">
-                        Disimpan secara lokal hanya di perangkat Anda untuk fitur peningkatan foto &amp; OCR cerdas.
+                        {inNativeRuntime
+                          ? "Dipakai langsung dari APK Android untuk Restorasi Foto HD, Potong Latar AI, Stiker AI, dan OCR tanpa memerlukan server PC."
+                          : "Opsional di browser Web karena server aplikasi sudah menyediakan akses bawaan, atau isi kode API Anda sendiri."}
                       </p>
                     </div>
                   </div>
 
                   <div className="space-y-2">
                     <label htmlFor="gemini-key-input" className="block text-xs font-medium text-[#F2F0EB]">
-                      Kunci API
+                      Kode API Gemini
                     </label>
-                    <div className="flex gap-2">
+                    <div className="flex flex-col sm:flex-row gap-2">
                       <div className="relative flex-1">
                         <input
                           id="gemini-key-input"
@@ -530,13 +579,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ activeSection, onSel
                           value={settings.geminiApiKey}
                           onChange={(e) => setSettings((s) => ({ ...s, geminiApiKey: e.target.value }))}
                           placeholder="AIza..."
+                          autoComplete="off"
+                          spellCheck={false}
                           className="w-full min-h-[44px] pl-3 pr-11 rounded-lg bg-[#111214] border border-[#2A2E35] font-mono-tabular text-sm text-[#F2F0EB] placeholder-[#8E939E]/50 focus:outline-none focus:border-[#E85D2A]"
                         />
                         <button
                           type="button"
                           onClick={() => setShowKey((v) => !v)}
-                          aria-label={showKey ? "Sembunyikan kunci API" : "Tampilkan kunci API"}
-                          className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-[#8E939E] hover:text-[#F2F0EB]"
+                          aria-label={showKey ? "Sembunyikan kode API" : "Tampilkan kode API"}
+                          className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#8E939E] hover:text-[#F2F0EB]"
                         >
                           {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         </button>
@@ -545,10 +596,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ activeSection, onSel
                         type="button"
                         onClick={() => void handleTest()}
                         disabled={testing}
-                        className="min-h-[44px] px-4 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] whitespace-nowrap flex items-center gap-2 shrink-0"
+                        className="min-h-[44px] px-4 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] whitespace-nowrap flex items-center justify-center gap-2 shrink-0"
                       >
                         {testing && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E85D2A]" />}
-                        Uji Kunci
+                        Uji Koneksi
                       </button>
                     </div>
                   </div>
@@ -583,8 +634,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ activeSection, onSel
                         }
                         className="w-full min-h-[44px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-sm text-[#F2F0EB] focus:outline-none focus:border-[#E85D2A]"
                       >
-                        <option value="gemini-4-hydrogen">gemini-4-hydrogen (Cepat)</option>
-                        <option value="gemini-4-neon">gemini-4-neon (Detail Mendalam)</option>
+                        <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Cepat)</option>
+                        <option value="gemini-4-neon">Gemini 4 Neon (Detail Mendalam)</option>
                       </select>
                     </div>
 
@@ -602,8 +653,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ activeSection, onSel
                         }
                         className="w-full min-h-[44px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-sm text-[#F2F0EB] focus:outline-none focus:border-[#E85D2A]"
                       >
-                        <option value="gemini-3.1-flash-lite-image">gemini-3.1-flash-lite-image (Cepat)</option>
-                        <option value="gemini-nano-banana-2.1">gemini-nano-banana-2.1 (Kualitas Studio)</option>
+                        <option value="gemini-3.1-flash-lite-image">Nano Banana Lite (Cepat)</option>
+                        <option value="gemini-nano-banana-2.1">Nano Banana 2.1 (Kualitas Studio)</option>
                       </select>
                     </div>
                   </div>
@@ -616,11 +667,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ activeSection, onSel
                     </div>
                     <div>
                       <h2 className="text-base font-semibold text-[#F2F0EB]">
-                        Alamat Server Pendamping (Opsional)
+                        Server Pendamping (Opsional)
                       </h2>
                       <p className="text-xs text-[#8E939E] mt-0.5 leading-relaxed">
-                        Alamat server opsional untuk unduhan cadangan di APK mobile (misalnya URL PC atau server cloud
-                        Anda). Kosongkan untuk langsung menggunakan alat bawaan perangkat.
+                        Tidak wajib untuk fitur AI jika kode API sudah diisi. Berguna untuk unduhan video cadangan atau
+                        berbagi server dari PC / cloud Anda.
                       </p>
                     </div>
                   </div>

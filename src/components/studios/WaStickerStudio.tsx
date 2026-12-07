@@ -2,24 +2,26 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import JSZip from "jszip";
 import {
   AlertCircle,
+  ArrowLeft,
+  Check,
   CheckCircle2,
   Download,
-  Film,
   Loader2,
   Package,
+  Palette,
   Pause,
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Scissors,
   Send,
   Trash2,
-  Video,
-  Volume2,
-  VolumeX,
   Wand2,
+  X,
 } from "lucide-react";
 import { MediaDropPrompt } from "../MediaDropPrompt";
+import { useBodyScrollLock } from "../../hooks/useBodyScrollLock";
 import {
   DecodedGifSequence,
   StickerFitMode,
@@ -27,7 +29,6 @@ import {
   decodeAnimatedGif,
   drawStyledStickerFrame,
   exportAnimatedWaStickerWebp,
-  exportSquareStickerVideoWithAudio,
 } from "../../services/animatedStickerEngine";
 import {
   matteWhiteBackdropToAlpha,
@@ -35,9 +36,11 @@ import {
   renderWaSticker,
   renderWaTrayIcon,
 } from "../../services/imageEngine";
+import { AiErrorBanner } from "../AiErrorBanner";
 import {
   addWhatsAppStickerPack,
   formatBytes,
+  isAiSettingsError,
   requestAiImageEdit,
   triggerFileDownload,
 } from "../../services/runtimeBridge";
@@ -53,11 +56,15 @@ interface WaStickerStudioProps {
   media: WorkspaceMedia | null;
   onMediaChange: (m: WorkspaceMedia | null) => void;
   onExportComplete: (job: ExportJob) => void;
+  onBack?: () => void;
+  onOpenAiSettings?: () => void;
   registerExitGuard?: (guard: EditorExitGuard | null) => void;
   confirmIfDirty?: (action: () => void) => void;
 }
 
 type StickerSourceKind = "photo" | "gif" | "video";
+type StickerEditorTab = "media" | "style" | "pack";
+type PreviewViewMode = "canvas" | "chat";
 
 function detectStickerSourceKind(media: WorkspaceMedia | null): StickerSourceKind {
   if (!media) return "photo";
@@ -88,14 +95,14 @@ function validateWhatsAppPackRequirements(
   if (!trimmed) {
     return {
       valid: false,
-      message: "Nama paket stiker tidak boleh kosong. Silakan beri nama paket stiker Anda.",
+      message: "Nama paket stiker tidak boleh kosong. Silakan isi nama paket stiker Anda terlebih dahulu.",
     };
   }
 
   if (packItems.length === 0) {
     return {
       valid: false,
-      message: "Belum ada stiker di dalam paket. Buat stiker lalu ketuk 'Tambah ke Paket' terlebih dahulu.",
+      message: "Belum ada stiker di dalam paket. Buat stiker lalu ketuk '+ Paket' terlebih dahulu.",
     };
   }
 
@@ -103,7 +110,7 @@ function validateWhatsAppPackRequirements(
     const sisa = 3 - packItems.length;
     return {
       valid: false,
-      message: `Paket stiker WhatsApp memerlukan minimal 3 stiker agar bisa dipasang. Saat ini baru ada ${packItems.length} stiker. Silakan tambahkan ${sisa} stiker lagi ke paket.`,
+      message: `Paket stiker WhatsApp memerlukan minimal 3 stiker agar bisa dipasang. Saat ini baru ada ${packItems.length} stiker. Tambahkan ${sisa} stiker lagi ke paket.`,
     };
   }
 
@@ -114,13 +121,25 @@ function validateWhatsAppPackRequirements(
     };
   }
 
+  const hasAnimated = packItems.some((item) => item.isAnimated);
+  const hasStatic = packItems.some((item) => !item.isAnimated);
+  if (hasAnimated && hasStatic) {
+    return {
+      valid: false,
+      message:
+        "WhatsApp tidak memperbolehkan mencampur stiker foto statis dan stiker animasi dalam satu paket yang sama. Hapus salah satu jenis di tab Paket WA.",
+    };
+  }
+
   for (let i = 0; i < packItems.length; i++) {
     const item = packItems[i];
     const maxAllowed = item.isAnimated ? 500_000 : 100_000;
     if (item.sizeBytes > maxAllowed) {
       return {
         valid: false,
-        message: `Stiker nomor ${i + 1} (${item.name}) berukuran ${formatBytes(item.sizeBytes)}, melebihi batas resmi WhatsApp (${item.isAnimated ? "500 KB untuk animasi" : "100 KB untuk foto statis"}). Sesuaikan atau buat ulang stiker tersebut agar lolos syarat WhatsApp.`,
+        message: `Stiker #${i + 1} (${item.name}) berukuran ${formatBytes(item.sizeBytes)}, melebihi batas resmi WhatsApp (${
+          item.isAnimated ? "500 KB untuk animasi" : "100 KB untuk foto statis"
+        }).`,
       };
     }
   }
@@ -132,10 +151,19 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
   media,
   onMediaChange,
   onExportComplete,
+  onBack,
+  onOpenAiSettings,
   registerExitGuard,
   confirmIfDirty,
 }) => {
   const sourceKind = detectStickerSourceKind(media);
+
+  // Studio layout & view state
+  const [activeTab, setActiveTab] = useState<StickerEditorTab>("media");
+  const [previewMode, setPreviewMode] = useState<PreviewViewMode>("canvas");
+  const [chatTheme, setChatTheme] = useState<"dark" | "light">("dark");
+  const [exportOpen, setExportOpen] = useState(false);
+  useBodyScrollLock(exportOpen);
 
   // Shared sticker styling controls
   const [autoCutout, setAutoCutout] = useState(true);
@@ -147,24 +175,19 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
   const [bottomText, setBottomText] = useState("");
   const [textColor, setTextColor] = useState("#F2F0EB");
   const [padding, setPadding] = useState(24);
-  const [chatTheme, setChatTheme] = useState<"dark" | "light">("dark");
 
-  // Motion & Audio controls (GIF / Video)
+  // Motion trim controls (GIF / Video -> silent Animated WebP)
   const [sourceDuration, setSourceDuration] = useState(3);
   const [trimStartSec, setTrimStartSec] = useState(0);
   const [trimEndSec, setTrimEndSec] = useState(3);
-  const [muteAudio, setMuteAudio] = useState(false);
-  const [volume, setVolume] = useState(100);
-  const [videoFormat, setVideoFormat] = useState<"mp4" | "webm">("mp4");
   const [isPlaying, setIsPlaying] = useState(true);
   const [playheadSec, setPlayheadSec] = useState(0);
-  const [previewSoundOn, setPreviewSoundOn] = useState(false);
 
-  // Decoded GIF frames / Video playback element
+  // Decoded GIF frames
   const [decodedGif, setDecodedGif] = useState<DecodedGifSequence | null>(null);
   const [decodingMedia, setDecodingMedia] = useState(false);
 
-  // Static WebP & Rendered Animated output cache
+  // Rendered sticker outputs
   const [cutoutSource, setCutoutSource] = useState<string | null>(null);
   const [stickerPreviewUrl, setStickerPreviewUrl] = useState<string | null>(null);
   const [stickerBlob, setStickerBlob] = useState<Blob | null>(null);
@@ -180,18 +203,19 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
   // Persistent Pack state loaded from IndexedDB
   const [pack, setPack] = useState<StickerItem[]>([]);
   const [packName, setPackName] = useState("Atelier Frame Stickers");
-  const [packLoaded, setPackLoaded] = useState(false);
 
-  // Export & Alert state
+  // Export & feedback state
   const [aiLoading, setAiLoading] = useState(false);
   const [waLoading, setWaLoading] = useState(false);
-  const [exportingMode, setExportingMode] = useState<"webp" | "video" | "both" | "pack" | null>(null);
+  const [exportingMode, setExportingMode] = useState<"webp" | "pack" | null>(null);
   const [exportProgress, setExportProgress] = useState(0);
   const [waNotice, setWaNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorNeedsSettings, setErrorNeedsSettings] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [justAddedToPack, setJustAddedToPack] = useState(false);
 
-  // Canvas & Video refs for live 60fps animated preview
+  // Canvas & hidden muted video driver refs
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const chatCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -222,7 +246,6 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
       if (persisted.packName) {
         setPackName(persisted.packName);
       }
-      setPackLoaded(true);
     });
     return () => {
       cancelled = true;
@@ -240,8 +263,15 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
     setError(null);
     setWaNotice(null);
     setHasUnsavedChanges(false);
+    setJustAddedToPack(false);
     setIsPlaying(true);
-    setPreviewSoundOn(false);
+    setActiveTab("media");
+    setPreviewMode("canvas");
+    setExportOpen(false);
+    setTopText("");
+    setBottomText("");
+    setStrokeColor("#FFFFFF");
+    setTextColor("#F2F0EB");
 
     if (!media) {
       setSourceDuration(3);
@@ -252,12 +282,14 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
 
     const kind = detectStickerSourceKind(media);
     if (kind === "photo") {
-      setPadding(32);
+      setAutoCutout(true);
+      setPadding(28);
       setStrokeWidth(14);
     } else if (kind === "gif") {
       setPadding(16);
       setCornerRadius(24);
       setStrokeWidth(10);
+      setFitMode("contain");
     } else {
       const initialDur = Math.max(0.5, media.durationSec || 3);
       setSourceDuration(initialDur);
@@ -267,8 +299,7 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
       setPadding(16);
       setCornerRadius(32);
       setStrokeWidth(12);
-      setMuteAudio(false);
-      setVolume(100);
+      setFitMode("contain");
     }
   }, [media]);
 
@@ -370,17 +401,11 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
     };
   }, [media, sourceKind, autoCutout, cutoutSource, strokeWidth, strokeColor, topText, bottomText, textColor, padding]);
 
-  // Sync hidden video element volume / mute / playback for live video sticker preview
+  // Keep offscreen video driver muted and looped cleanly for silent animated preview
   useEffect(() => {
     const vid = videoElRef.current;
     if (!vid || sourceKind !== "video") return;
-    vid.muted = muteAudio || !previewSoundOn || exportingMode !== null;
-    vid.volume = Math.max(0, Math.min(1, volume / 100));
-  }, [sourceKind, muteAudio, volume, previewSoundOn, exportingMode]);
-
-  useEffect(() => {
-    const vid = videoElRef.current;
-    if (!vid || sourceKind !== "video") return;
+    vid.muted = true;
     if (exportingMode !== null) {
       vid.pause();
       return;
@@ -389,17 +414,13 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
       if (vid.currentTime < trimStartSec || vid.currentTime >= trimEndSec - 0.03) {
         vid.currentTime = trimStartSec;
       }
-      void vid.play().catch(() => {
-        vid.muted = true;
-        setPreviewSoundOn(false);
-        void vid.play().catch(() => {});
-      });
+      void vid.play().catch(() => {});
     } else {
       vid.pause();
     }
   }, [sourceKind, isPlaying, trimStartSec, trimEndSec, exportingMode]);
 
-  // Live 512x512 Canvas animation loop for GIF & Video
+  // Live 512x512 Canvas animation loop for GIF & Video (supports both Kanvas & Chat preview modes)
   useEffect(() => {
     if (!media || sourceKind === "photo") return;
     let rafId = 0;
@@ -410,23 +431,36 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
       silhouetteScratchRef.current = document.createElement("canvas");
     }
 
-    const paintToTargets = (
+    const paintToMountedCanvases = (
       source: CanvasImageSource,
       srcW: number,
       srcH: number,
       hasAlpha: boolean
     ) => {
-      const mainCtx = mainCanvasRef.current?.getContext("2d");
-      if (mainCtx) {
-        drawStyledStickerFrame(mainCtx, source, srcW, srcH, animatedStyle, {
-          hasSourceTransparency: hasAlpha,
-          silhouetteScratch: silhouetteScratchRef.current ?? undefined,
-        });
+      const targetMain = mainCanvasRef.current;
+      const targetChat = chatCanvasRef.current;
+      if (targetMain) {
+        const ctx = targetMain.getContext("2d");
+        if (ctx) {
+          drawStyledStickerFrame(ctx, source, srcW, srcH, animatedStyle, {
+            hasSourceTransparency: hasAlpha,
+            silhouetteScratch: silhouetteScratchRef.current ?? undefined,
+          });
+        }
       }
-      const chatCtx = chatCanvasRef.current?.getContext("2d");
-      if (chatCtx && mainCanvasRef.current) {
-        chatCtx.clearRect(0, 0, 512, 512);
-        chatCtx.drawImage(mainCanvasRef.current, 0, 0, 512, 512);
+      if (targetChat) {
+        const chatCtx = targetChat.getContext("2d");
+        if (chatCtx) {
+          if (targetMain) {
+            chatCtx.clearRect(0, 0, 512, 512);
+            chatCtx.drawImage(targetMain, 0, 0, 512, 512);
+          } else {
+            drawStyledStickerFrame(chatCtx, source, srcW, srcH, animatedStyle, {
+              hasSourceTransparency: hasAlpha,
+              silhouetteScratch: silhouetteScratchRef.current ?? undefined,
+            });
+          }
+        }
       }
     };
 
@@ -445,7 +479,7 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
           if (f.startSec <= targetSec) chosen = f;
           else break;
         }
-        paintToTargets(chosen.canvas, decodedGif.width, decodedGif.height, decodedGif.hasTransparency);
+        paintToMountedCanvases(chosen.canvas, decodedGif.width, decodedGif.height, decodedGif.hasTransparency);
         if (isPlaying) {
           setPlayheadSec(trimStartSec + gifElapsed);
         }
@@ -455,7 +489,7 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
           if (vid.currentTime >= trimEndSec - 0.02 || vid.currentTime < trimStartSec - 0.05) {
             vid.currentTime = trimStartSec;
           }
-          paintToTargets(
+          paintToMountedCanvases(
             vid,
             vid.videoWidth || 512,
             vid.videoHeight || 512,
@@ -479,6 +513,7 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
     trimEndSec,
     isPlaying,
     exportingMode,
+    previewMode,
   ]);
 
   const ensureAnimatedWebpBuilt = useCallback(async () => {
@@ -506,30 +541,60 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
     return info;
   }, [media, sourceKind, animatedWebpInfo, trimStartSec, trimEndSec, animatedStyle, decodedGif]);
 
-  const handleExportStaticSingle = useCallback(async (): Promise<boolean> => {
-    if (!media || sourceKind !== "photo" || !stickerPreviewUrl || !stickerBlob) return false;
-    const base = media.name.replace(/\.[^/.]+$/, "");
-    const fileName = `${base}_wa_sticker.webp`;
-    await triggerFileDownload(stickerPreviewUrl, fileName);
-    onExportComplete({
-      id: `job-${Date.now()}`,
-      toolId: "wa-sticker",
-      toolName: "WA Sticker Maker",
-      fileName,
-      mimeType: "image/webp",
-      originalBytes: media.sizeBytes,
-      outputBytes: stickerBytes,
-      dataUrl: stickerPreviewUrl,
-      createdAt: Date.now(),
-    });
+  const handleResetEdits = useCallback(() => {
+    setCutoutSource(null);
+    setTopText("");
+    setBottomText("");
+    setStrokeColor("#FFFFFF");
+    setTextColor("#F2F0EB");
+    setFitMode("contain");
+    if (sourceKind === "photo") {
+      setAutoCutout(true);
+      setPadding(28);
+      setStrokeWidth(14);
+    } else if (sourceKind === "gif") {
+      setPadding(16);
+      setCornerRadius(decodedGif?.hasTransparency ? 0 : 24);
+      setStrokeWidth(10);
+      setTrimStartSec(0);
+      setTrimEndSec(Math.min(sourceDuration, 8));
+    } else {
+      setPadding(16);
+      setCornerRadius(32);
+      setStrokeWidth(12);
+      setTrimStartSec(0);
+      setTrimEndSec(Math.min(sourceDuration, 6));
+    }
     setHasUnsavedChanges(false);
-    return true;
-  }, [media, sourceKind, onExportComplete, stickerBlob, stickerBytes, stickerPreviewUrl]);
+    setError(null);
+  }, [decodedGif?.hasTransparency, sourceDuration, sourceKind]);
 
-  const handleExportAnimatedWebp = useCallback(async (): Promise<boolean> => {
-    if (!media || sourceKind === "photo") return false;
+  const handleExportSingleWebp = useCallback(async (): Promise<boolean> => {
+    if (!media) return false;
     setError(null);
     setWaNotice(null);
+
+    if (sourceKind === "photo") {
+      if (!stickerPreviewUrl || !stickerBlob) return false;
+      const base = media.name.replace(/\.[^/.]+$/, "");
+      const fileName = `${base}_wa_sticker.webp`;
+      await triggerFileDownload(stickerPreviewUrl, fileName);
+      onExportComplete({
+        id: `job-${Date.now()}`,
+        toolId: "wa-sticker",
+        toolName: "WA Sticker Maker",
+        fileName,
+        mimeType: "image/webp",
+        originalBytes: media.sizeBytes,
+        outputBytes: stickerBytes,
+        dataUrl: stickerPreviewUrl,
+        createdAt: Date.now(),
+      });
+      setWaNotice(`Stiker WebP berhasil disimpan (${formatBytes(stickerBytes)}).`);
+      setHasUnsavedChanges(false);
+      return true;
+    }
+
     setExportingMode("webp");
     setExportProgress(5);
     try {
@@ -563,155 +628,20 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
       setExportingMode(null);
       setExportProgress(0);
     }
-  }, [media, sourceKind, ensureAnimatedWebpBuilt, onExportComplete]);
-
-  const handleExportVideoSticker = useCallback(async (): Promise<boolean> => {
-    if (!media || sourceKind === "photo") return false;
-    setError(null);
-    setWaNotice(null);
-    setExportingMode("video");
-    setExportProgress(5);
-    try {
-      const res = await exportSquareStickerVideoWithAudio({
-        sourceKind: sourceKind === "gif" ? "gif" : "video",
-        srcDataUrl: media.dataUrl,
-        trimStartSec,
-        trimEndSec,
-        muteAudio,
-        volume,
-        style: animatedStyle,
-        targetFormat: videoFormat,
-        decodedGif,
-        onProgress: (p) => setExportProgress(p),
-      });
-      const base = media.name.replace(/\.[^/.]+$/, "");
-      const fileName = `${base}_stiker_bersuara.${res.ext}`;
-      await triggerFileDownload(res.dataUrl, fileName);
-      onExportComplete({
-        id: `job-${Date.now()}`,
-        toolId: "wa-sticker",
-        toolName: "WA Video Stiker",
-        fileName,
-        mimeType: res.mimeType,
-        originalBytes: media.sizeBytes,
-        outputBytes: res.sizeBytes,
-        dataUrl: res.dataUrl,
-        createdAt: Date.now(),
-      });
-      setWaNotice(
-        `Klip stiker kotak 512×512 (${res.ext.toUpperCase()}) tersimpan (${formatBytes(res.sizeBytes)}${
-          res.hasAudioTrack ? " · Dengan suara" : " · Tanpa suara"
-        }).`
-      );
-      setHasUnsavedChanges(false);
-      return true;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal mengekspor video stiker bersuara.");
-      return false;
-    } finally {
-      setExportingMode(null);
-      setExportProgress(0);
-    }
-  }, [
-    media,
-    sourceKind,
-    trimStartSec,
-    trimEndSec,
-    muteAudio,
-    volume,
-    animatedStyle,
-    videoFormat,
-    decodedGif,
-    onExportComplete,
-  ]);
-
-  const handleExportBothWebpAndVideo = useCallback(async (): Promise<boolean> => {
-    if (!media || sourceKind === "photo") return false;
-    setError(null);
-    setWaNotice(null);
-    setExportingMode("both");
-    setExportProgress(5);
-    try {
-      const base = media.name.replace(/\.[^/.]+$/, "");
-      const webpBuilt = await ensureAnimatedWebpBuilt();
-      if (!webpBuilt) return false;
-      const webpName = `${base}_wa_animasi.webp`;
-      await triggerFileDownload(webpBuilt.url, webpName);
-      onExportComplete({
-        id: `job-${Date.now()}-w`,
-        toolId: "wa-sticker",
-        toolName: "WA Stiker Animasi",
-        fileName: webpName,
-        mimeType: "image/webp",
-        originalBytes: media.sizeBytes,
-        outputBytes: webpBuilt.bytes,
-        dataUrl: webpBuilt.url,
-        createdAt: Date.now(),
-      });
-
-      setExportProgress(50);
-      const vidRes = await exportSquareStickerVideoWithAudio({
-        sourceKind: sourceKind === "gif" ? "gif" : "video",
-        srcDataUrl: media.dataUrl,
-        trimStartSec,
-        trimEndSec,
-        muteAudio,
-        volume,
-        style: animatedStyle,
-        targetFormat: videoFormat,
-        decodedGif,
-        onProgress: (p) => setExportProgress(50 + Math.round(p * 0.5)),
-      });
-      const vidName = `${base}_stiker_bersuara.${vidRes.ext}`;
-      await triggerFileDownload(vidRes.dataUrl, vidName);
-      onExportComplete({
-        id: `job-${Date.now()}-v`,
-        toolId: "wa-sticker",
-        toolName: "WA Video Stiker",
-        fileName: vidName,
-        mimeType: vidRes.mimeType,
-        originalBytes: media.sizeBytes,
-        outputBytes: vidRes.sizeBytes,
-        dataUrl: vidRes.dataUrl,
-        createdAt: Date.now(),
-      });
-
-      setWaNotice(
-        `Berhasil menyimpan Animated WebP (${formatBytes(webpBuilt.bytes)}) dan Video Stiker ${vidRes.ext.toUpperCase()} (${formatBytes(vidRes.sizeBytes)}).`
-      );
-      setHasUnsavedChanges(false);
-      return true;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal mengekspor paket WebP dan Video.");
-      return false;
-    } finally {
-      setExportingMode(null);
-      setExportProgress(0);
-    }
-  }, [
-    media,
-    sourceKind,
-    ensureAnimatedWebpBuilt,
-    onExportComplete,
-    trimStartSec,
-    trimEndSec,
-    muteAudio,
-    volume,
-    animatedStyle,
-    videoFormat,
-    decodedGif,
-  ]);
+  }, [media, sourceKind, stickerPreviewUrl, stickerBlob, stickerBytes, onExportComplete, ensureAnimatedWebpBuilt]);
 
   const handleExportPackZip = useCallback(async (): Promise<boolean> => {
-    if (pack.length === 0) return false;
+    if (pack.length === 0) {
+      setError("Belum ada stiker di dalam paket untuk diekspor.");
+      return false;
+    }
+    setError(null);
+    setWaNotice(null);
     setExportingMode("pack");
     try {
       const zip = new JSZip();
       for (const item of pack) {
         zip.file(item.name, item.blob);
-        if (item.companionVideoBlob && item.companionVideoName) {
-          zip.file(`video_bersuara/${item.companionVideoName}`, item.companionVideoBlob);
-        }
       }
       const zipBlob = await zip.generateAsync({ type: "blob" });
       const url = URL.createObjectURL(zipBlob);
@@ -723,11 +653,12 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
         toolName: "WA Sticker Pack",
         fileName,
         mimeType: "application/zip",
-        originalBytes: pack.reduce((s, p) => s + p.sizeBytes + (p.companionVideoBytes || 0), 0),
+        originalBytes: pack.reduce((s, p) => s + p.sizeBytes, 0),
         outputBytes: zipBlob.size,
         dataUrl: "",
         createdAt: Date.now(),
       });
+      setWaNotice(`Arsip paket ${fileName} (${pack.length} stiker) berhasil disimpan.`);
       return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal membuat arsip ZIP paket stiker.");
@@ -761,44 +692,18 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
           stickers: updated,
         });
         setHasUnsavedChanges(false);
-        setWaNotice(`Stiker ditambahkan ke paket aplikasi (${formatBytes(stickerBytes)}).`);
+        setJustAddedToPack(true);
+        setTimeout(() => setJustAddedToPack(false), 1800);
+        setWaNotice(`Stiker ditambahkan ke paket aplikasi (${formatBytes(stickerBytes)}). Total ${updated.length} stiker.`);
         return true;
       }
 
       setExportingMode("pack");
-      setExportProgress(8);
+      setExportProgress(10);
       const webpBuilt = await ensureAnimatedWebpBuilt();
       if (!webpBuilt) return false;
 
       const idx = pack.length + 1;
-      let companionVideo: {
-        url: string;
-        blob: Blob;
-        name: string;
-        bytes: number;
-      } | null = null;
-
-      if (sourceKind === "video" && !muteAudio) {
-        setExportProgress(55);
-        const vidRes = await exportSquareStickerVideoWithAudio({
-          sourceKind: "video",
-          srcDataUrl: media.dataUrl,
-          trimStartSec,
-          trimEndSec,
-          muteAudio,
-          volume,
-          style: animatedStyle,
-          targetFormat: videoFormat,
-          onProgress: (p) => setExportProgress(55 + Math.round(p * 0.45)),
-        });
-        companionVideo = {
-          url: vidRes.dataUrl,
-          blob: vidRes.blob,
-          name: `sticker_${String(idx).padStart(2, "0")}_bersuara.${vidRes.ext}`,
-          bytes: vidRes.sizeBytes,
-        };
-      }
-
       const newItem: StickerItem = {
         id: `stk-${Date.now()}`,
         name: `sticker_${String(idx).padStart(2, "0")}.webp`,
@@ -806,10 +711,6 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
         blob: webpBuilt.blob,
         sizeBytes: webpBuilt.bytes,
         isAnimated: true,
-        companionVideoUrl: companionVideo?.url,
-        companionVideoBlob: companionVideo?.blob,
-        companionVideoName: companionVideo?.name,
-        companionVideoBytes: companionVideo?.bytes,
       };
 
       const updated = [...pack, newItem];
@@ -819,10 +720,10 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
         stickers: updated,
       });
       setHasUnsavedChanges(false);
+      setJustAddedToPack(true);
+      setTimeout(() => setJustAddedToPack(false), 1800);
       setWaNotice(
-        companionVideo
-          ? `Ditambahkan ke paket: Animated WebP (${formatBytes(webpBuilt.bytes)}) + video bersuara.`
-          : `Stiker Animated WebP (${formatBytes(webpBuilt.bytes)}) ditambahkan ke paket aplikasi.`
+        `Stiker animasi (${formatBytes(webpBuilt.bytes)}) tersimpan permanen di paket aplikasi. Total ${updated.length} stiker.`
       );
       return true;
     } catch (err) {
@@ -832,34 +733,17 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
       setExportingMode(null);
       setExportProgress(0);
     }
-  }, [
-    sourceKind,
-    stickerPreviewUrl,
-    stickerBlob,
-    stickerBytes,
-    pack,
-    packName,
-    ensureAnimatedWebpBuilt,
-    muteAudio,
-    media?.dataUrl,
-    trimStartSec,
-    trimEndSec,
-    volume,
-    animatedStyle,
-    videoFormat,
-  ]);
+  }, [media, sourceKind, stickerPreviewUrl, stickerBlob, stickerBytes, pack, packName, ensureAnimatedWebpBuilt]);
 
-  const handleDeleteStickerFromPack = useCallback(
-    async (id: string) => {
-      try {
-        const updated = await removeStickerFromPersistedPack(id);
-        setPack(updated);
-      } catch {
-        setPack((p) => p.filter((x) => x.id !== id));
-      }
-    },
-    []
-  );
+  const handleDeleteStickerFromPack = useCallback(async (id: string) => {
+    setError(null);
+    try {
+      const updated = await removeStickerFromPersistedPack(id);
+      setPack(updated);
+    } catch {
+      setPack((p) => p.filter((x) => x.id !== id));
+    }
+  }, []);
 
   const handlePackNameChange = useCallback(
     (newName: string) => {
@@ -873,17 +757,17 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
   );
 
   const handleClearPack = useCallback(async () => {
+    setError(null);
     await clearPersistedStickerPack();
     setPack([]);
+    setWaNotice("Daftar paket stiker telah dikosongkan.");
   }, []);
 
   const handleSaveBeforeExit = useCallback(async (): Promise<boolean> => {
-    // When prompted to save before exit, simply save current active sticker to persistent app pack!
     return await handleAddToPack();
   }, [handleAddToPack]);
 
   const handleDiscard = useCallback(() => {
-    // Discard only resets active media/edits without touching the persistent pack!
     setCutoutSource(null);
     setDecodedGif(null);
     setAnimatedWebpInfo(null);
@@ -895,7 +779,7 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
     onMediaChange(null);
   }, [onMediaChange]);
 
-  // Only prompt exit confirmation if active canvas has unsaved changes that haven't been added to the pack!
+  // Only trigger exit guard if the current active canvas has unsaved edits not yet added to the pack
   const isDirty = Boolean(media && hasUnsavedChanges);
 
   useEffect(() => {
@@ -921,6 +805,7 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
     if (sourceKind !== "photo" || !media) return;
     setAiLoading(true);
     setError(null);
+    setErrorNeedsSettings(false);
     try {
       const res = await requestAiImageEdit({
         mode: "wa-sticker",
@@ -932,6 +817,7 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
       setAutoCutout(true);
       setHasUnsavedChanges(true);
     } catch (err) {
+      setErrorNeedsSettings(isAiSettingsError(err));
       setError(err instanceof Error ? err.message : "Pemotongan stiker AI gagal.");
     } finally {
       setAiLoading(false);
@@ -1017,33 +903,32 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
   const busyExport = exportingMode !== null || waLoading;
   const packValidation = validateWhatsAppPackRequirements(pack, packName);
 
-  // If no active media is loaded, show DropPrompt along with the Persistent Pack Manager below
+  // Zero-state when no active media is loaded
   if (!media) {
     return (
       <div className="flex-1 flex flex-col min-h-0 overflow-y-auto studio-dot-grid p-4 sm:p-6 space-y-6">
         <MediaDropPrompt
           mode="sticker"
-          title="Pembuat Stiker WhatsApp (Foto, GIF & Video)"
-          description="Buat stiker WebP 512×512 statis maupun animasi (otomatis ≤ 500 KB), potong durasi GIF/video, atur suara, tambah teks, dan ekspor klip video bersuara siap chat."
+          title="Studio Stiker WhatsApp (Foto & Animasi)"
+          description="Buat stiker foto 512×512 transparan maupun stiker animasi tanpa suara dari GIF atau potongan video (otomatis ≤ 500 KB), lalu simpan langsung ke paket WhatsApp Anda."
           onMediaLoaded={onMediaChange}
         />
 
-        {/* Persistent Pack Section on Zero-State */}
         {pack.length > 0 && (
-          <div className="w-full max-w-2xl mx-auto rounded-xl border border-[#2A2E35] bg-[#181A1E] p-4 sm:p-5 space-y-4 shadow-xl">
+          <section className="w-full max-w-2xl mx-auto rounded-xl border border-[#2A2E35] bg-[#181A1E] p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between gap-2 border-b border-[#2A2E35] pb-3">
               <div>
                 <h3 className="text-sm font-semibold text-[#F2F0EB]">
-                  Paket Stiker Tersimpan di Aplikasi ({pack.length})
+                  Paket Stiker Tersimpan ({pack.length})
                 </h3>
                 <p className="text-xs text-[#8E939E]">
-                  Stiker tersimpan permanen di aplikasi tanpa perlu mengekspor ZIP dahulu.
+                  Otomatis tersimpan di aplikasi · Siap ditambah atau diekspor kapan saja
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => void handleClearPack()}
-                className="text-xs text-[#8E939E] hover:text-[#DC3E3E] flex items-center gap-1 shrink-0"
+                className="min-h-[36px] px-2.5 rounded-lg text-xs text-[#8E939E] hover:text-[#DC3E3E] flex items-center gap-1.5 shrink-0 whitespace-nowrap"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Kosongkan
@@ -1051,7 +936,7 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="zero-pack-name" className="block text-[11px] text-[#8E939E]">
+              <label htmlFor="zero-pack-name" className="block text-xs text-[#8E939E]">
                 Nama Paket Stiker WhatsApp
               </label>
               <input
@@ -1060,19 +945,16 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
                 value={packName}
                 onChange={(e) => handlePackNameChange(e.target.value)}
                 placeholder="Atelier Frame Stickers"
-                className="w-full min-h-[38px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB] focus:outline-none focus:border-[#2E9E66]"
+                className="w-full min-h-[40px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB] focus:outline-none focus:border-[#2E9E66]"
               />
             </div>
 
-            {/* Sticker Grid */}
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
               {pack.map((item, idx) => (
                 <div
                   key={item.id}
-                  className="relative group aspect-square rounded-lg bg-[#111214] border border-[#2A2E35] p-1 flex flex-col justify-between"
-                  title={`${item.name} · ${formatBytes(item.sizeBytes)}${
-                    item.companionVideoName ? " + Video Bersuara" : ""
-                  }`}
+                  className="relative group aspect-square rounded-lg bg-[#111214] border border-[#2A2E35] p-1.5 flex flex-col justify-between"
+                  title={`${item.name} · ${formatBytes(item.sizeBytes)}`}
                 >
                   <div className="flex-1 min-h-0 flex items-center justify-center">
                     <img
@@ -1082,35 +964,35 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
                       className="w-full h-full object-contain"
                     />
                   </div>
-                  <div className="shrink-0 pt-0.5 text-[9px] font-mono-tabular text-[#8E939E] truncate text-center leading-none">
-                    #{idx + 1} {item.companionVideoName ? "Anim+Suara" : item.isAnimated ? "Anim" : "Foto"}
+                  <div className="shrink-0 pt-0.5 text-[10px] font-mono-tabular text-[#8E939E] truncate text-center leading-none">
+                    #{idx + 1} · {item.isAnimated ? "Anim" : "Foto"}
                   </div>
                   <button
                     type="button"
                     onClick={() => void handleDeleteStickerFromPack(item.id)}
                     aria-label="Hapus stiker dari paket"
-                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#111214] border border-[#2A2E35] text-[#8E939E] hover:text-[#DC3E3E] flex items-center justify-center opacity-80 group-hover:opacity-100"
+                    className="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-[#111214] border border-[#2A2E35] text-[#8E939E] hover:text-[#DC3E3E] flex items-center justify-center"
                   >
-                    <Trash2 className="w-2.5 h-2.5" />
+                    <Trash2 className="w-3 h-3" />
                   </button>
                 </div>
               ))}
             </div>
 
             {error && (
-              <div className="p-2.5 rounded-lg bg-[#DC3E3E]/15 border border-[#DC3E3E]/40 text-xs text-[#F2F0EB] flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-[#DC3E3E] shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
+              <AiErrorBanner
+                message={error}
+                showSettingsAction={errorNeedsSettings}
+                onOpenAiSettings={onOpenAiSettings}
+              />
             )}
             {waNotice && (
-              <div className="p-2.5 rounded-lg bg-[#2E9E66]/15 border border-[#2E9E66]/40 text-xs text-[#F2F0EB] flex items-start gap-2">
+              <div className="p-3 rounded-lg bg-[#2E9E66]/15 border border-[#2E9E66]/40 text-xs text-[#F2F0EB] flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-[#2E9E66] shrink-0 mt-0.5" />
-                <span>{waNotice}</span>
+                <span className="leading-relaxed">{waNotice}</span>
               </div>
             )}
 
-            {/* Actions on Zero-State */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
               <button
                 type="button"
@@ -1132,756 +1014,349 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
                 type="button"
                 disabled={busyExport}
                 onClick={() => void handleExportPackZip()}
-                className="min-h-[44px] rounded-xl bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-2 whitespace-nowrap"
+                className="min-h-[44px] px-4 rounded-xl bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-2 whitespace-nowrap"
               >
                 <Package className="w-4 h-4 text-[#E85D2A]" />
                 Ekspor ZIP ({pack.length})
               </button>
             </div>
-          </div>
+          </section>
         )}
       </div>
     );
   }
 
-  return (
-    <div className="flex-1 flex flex-col lg:flex-row min-h-0">
-      {/* Offscreen video driver for live preview */}
-      {sourceKind === "video" && (
-        <video
-          ref={videoElRef}
-          src={media.dataUrl}
-          playsInline
-          muted={muteAudio || !previewSoundOn || exportingMode !== null}
-          className="hidden"
-          onLoadedMetadata={(e) => {
-            const vid = e.currentTarget;
-            if (Number.isFinite(vid.duration) && vid.duration > 0) {
-              setSourceDuration(vid.duration);
-              setTrimEndSec((prev) => Math.min(vid.duration, Math.max(0.5, prev)));
-            }
-          }}
-        />
-      )}
+  const EDITOR_TABS: { id: StickerEditorTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: "media", label: "Edit Media", icon: Scissors },
+    { id: "style", label: "Gaya & Teks", icon: Palette },
+    { id: "pack", label: `Paket (${pack.length})`, icon: Package },
+  ];
 
-      {/* Live Canvas + WhatsApp Chat Mockup Preview */}
-      <div className="flex-1 flex flex-col min-w-0 studio-dot-grid">
-        <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-[#2A2E35] bg-[#181A1E]">
-          <div className="flex items-center gap-2 text-xs text-[#F2F0EB] min-w-0">
-            <span className="font-medium truncate">
-              {sourceKind === "photo"
-                ? "Pratinjau Stiker · 512×512 WebP"
-                : sourceKind === "gif"
-                  ? "Pratinjau Stiker GIF · 512×512 Animated WebP"
-                  : "Pratinjau Stiker Video · 512×512 & Klip Bersuara"}
-            </span>
-          </div>
-          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#111214] border border-[#2A2E35] shrink-0">
-            <button
-              type="button"
-              onClick={() => setChatTheme("dark")}
-              className={`min-h-[34px] px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap ${
-                chatTheme === "dark" ? "bg-[#202328] text-[#F2F0EB]" : "text-[#8E939E]"
-              }`}
-            >
-              Chat Gelap
-            </button>
-            <button
-              type="button"
-              onClick={() => setChatTheme("light")}
-              className={`min-h-[34px] px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap ${
-                chatTheme === "light" ? "bg-[#202328] text-[#F2F0EB]" : "text-[#8E939E]"
-              }`}
-            >
-              Chat Terang
-            </button>
-          </div>
-        </div>
-
-        <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-6 p-6 items-center justify-items-center overflow-y-auto">
-          {/* 512x512 Alpha Canvas */}
-          <div className="w-full max-w-[320px] space-y-2.5">
-            <div className="text-xs text-[#8E939E] text-center">Kanvas Stiker Transparan 512×512</div>
-            <div className="relative aspect-square rounded-xl border border-[#2A2E35] alpha-checkerboard p-4 flex items-center justify-center overflow-hidden">
-              {sourceKind === "photo" ? (
-                stickerPreviewUrl && (
-                  <img
-                    src={stickerPreviewUrl}
-                    alt="Pratinjau stiker WhatsApp"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-contain"
-                  />
-                )
-              ) : (
-                <>
-                  <canvas
-                    ref={mainCanvasRef}
-                    width={512}
-                    height={512}
-                    className="w-full h-full object-contain"
-                  />
-                  {decodingMedia && (
-                    <div className="absolute inset-0 bg-[#111214]/75 flex flex-col items-center justify-center gap-2 text-xs text-[#F2F0EB]">
-                      <Loader2 className="w-5 h-5 animate-spin text-[#E85D2A]" />
-                      <span>Membaca frame animasi...</span>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
+  const renderTabPanelContent = () => {
+    switch (activeTab) {
+      case "media":
+        return (
+          <div className="space-y-4">
             {sourceKind === "photo" ? (
-              <div className="text-center font-mono-tabular text-xs text-[#8E939E]">
-                512 × 512 px · {formatBytes(stickerBytes)}{" "}
-                {stickerBytes > 100_000 ? "(Melebihi batas 100KB WA)" : "(Sesuai syarat ≤ 100KB WA)"}
-              </div>
-            ) : (
-              <div className="flex items-center justify-between gap-2 px-1">
+              <>
                 <button
                   type="button"
-                  onClick={() => setIsPlaying((p) => !p)}
-                  className="min-h-[36px] px-3 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-medium text-[#F2F0EB] flex items-center gap-1.5 whitespace-nowrap"
+                  disabled={aiLoading}
+                  onClick={() => void handleAiStickerCutout()}
+                  className="w-full min-h-[44px] px-4 rounded-lg border border-[#E85D2A]/60 bg-[#E85D2A]/12 hover:bg-[#E85D2A]/20 text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-2 whitespace-nowrap transition-colors"
                 >
-                  {isPlaying ? <Pause className="w-3.5 h-3.5 text-[#E85D2A]" /> : <Play className="w-3.5 h-3.5 text-[#E85D2A]" />}
-                  {isPlaying ? "Jeda" : "Putar"}
-                </button>
-                <span className="font-mono-tabular text-xs text-[#8E939E]">
-                  {formatSec(playheadSec)} · Durasi {formatSec(selectedSegDur)}
-                </span>
-              </div>
-            )}
-
-            {sourceKind !== "photo" && animatedWebpInfo && (
-              <div className="text-center font-mono-tabular text-xs text-[#2E9E66]">
-                Animated WebP: {formatBytes(animatedWebpInfo.bytes)} · {animatedWebpInfo.fps} fps{" "}
-                {animatedWebpInfo.withinLimit ? "· Lolos ≤ 500 KB WA" : "· > 500 KB"}
-              </div>
-            )}
-          </div>
-
-          {/* WhatsApp Chat Bubble Preview */}
-          <div className="w-full max-w-[340px] space-y-2.5">
-            <div className="text-xs text-[#8E939E] text-center">Pratinjau di Chat WhatsApp</div>
-            <div
-              className={`rounded-2xl border border-[#2A2E35] p-4 space-y-3 ${
-                chatTheme === "dark" ? "bg-[#0B141A]" : "bg-[#EFEAE2]"
-              }`}
-            >
-              <div
-                className={`max-w-[82%] rounded-xl px-3 py-2 text-xs ${
-                  chatTheme === "dark" ? "bg-[#202328] text-[#E9EDEF]" : "bg-white text-[#111B21]"
-                }`}
-              >
-                {sourceKind === "video"
-                  ? "Kirim stiker gerak & video bersuaranya!"
-                  : sourceKind === "gif"
-                    ? "Kirim stiker GIF animasinya!"
-                    : "Kirim paket stiker barunya!"}
-              </div>
-
-              <div className="flex justify-end">
-                <div className="relative w-36 h-36 flex items-center justify-center">
-                  {sourceKind === "photo" ? (
-                    stickerPreviewUrl && (
-                      <img
-                        src={stickerPreviewUrl}
-                        alt="Stiker dalam obrolan"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-contain drop-shadow-md"
-                      />
-                    )
+                  {aiLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-[#E85D2A]" />
                   ) : (
-                    <canvas
-                      ref={chatCanvasRef}
-                      width={512}
-                      height={512}
-                      className="w-full h-full object-contain drop-shadow-md"
-                    />
+                    <Wand2 className="w-4 h-4 text-[#E85D2A]" />
                   )}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-1">
-                {sourceKind === "video" ? (
-                  <button
-                    type="button"
-                    disabled={muteAudio}
-                    onClick={() => {
-                      setIsPlaying(true);
-                      setPreviewSoundOn((s) => !s);
-                    }}
-                    className={`min-h-[34px] px-2.5 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                      chatTheme === "dark"
-                        ? "bg-[#202C33] border-[#2A3942] text-[#E9EDEF]"
-                        : "bg-white border-[#D1D7DB] text-[#111B21]"
-                    } disabled:opacity-50`}
-                  >
-                    {muteAudio || !previewSoundOn ? (
-                      <VolumeX className="w-3.5 h-3.5 text-[#8696A0]" />
-                    ) : (
-                      <Volume2 className="w-3.5 h-3.5 text-[#2E9E66]" />
-                    )}
-                    {muteAudio ? "Audio Dibisukan" : previewSoundOn ? "Suara Aktif" : "Putar Suara"}
-                  </button>
-                ) : (
-                  <span />
-                )}
-                <span
-                  className={`text-[10px] font-mono-tabular ${
-                    chatTheme === "dark" ? "text-[#8696A0]" : "text-[#667781]"
-                  }`}
-                >
-                  20:14 ✓✓
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Controls & Pack Builder */}
-      <aside className="w-full lg:w-[350px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#2A2E35] bg-[#181A1E] p-4 space-y-4 overflow-y-auto">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="font-display text-base font-semibold text-[#F2F0EB] truncate">Studio Stiker</h2>
-            <p className="text-[11px] text-[#8E939E] truncate">
-              {sourceKind === "photo"
-                ? "Mode Foto Statis"
-                : sourceKind === "gif"
-                  ? "Mode GIF Animasi"
-                  : "Mode Video Stiker Bersuara"}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() =>
-              confirmIfDirty ? confirmIfDirty(() => onMediaChange(null)) : onMediaChange(null)
-            }
-            className="min-h-[40px] px-3 rounded-md border border-[#2A2E35] text-xs text-[#8E939E] hover:text-[#F2F0EB] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Ganti Media
-          </button>
-        </div>
-
-        {/* Photo-only AI Cutout & Auto Bg Erase */}
-        {sourceKind === "photo" && (
-          <>
-            <button
-              type="button"
-              disabled={aiLoading}
-              onClick={() => void handleAiStickerCutout()}
-              className="w-full min-h-[44px] rounded-lg border border-[#E85D2A]/60 bg-[#E85D2A]/12 hover:bg-[#E85D2A]/20 text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-2 whitespace-nowrap"
-            >
-              {aiLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E85D2A]" />
-              ) : (
-                <Wand2 className="w-3.5 h-3.5 text-[#E85D2A]" />
-              )}
-              Potong Stiker Bersih (AI)
-            </button>
-
-            <label className="flex items-center justify-between text-xs text-[#F2F0EB] py-1">
-              <span>Hapus Latar Otomatis</span>
-              <input
-                type="checkbox"
-                checked={autoCutout}
-                onChange={(e) => {
-                  setCutoutSource(null);
-                  setAutoCutout(e.target.checked);
-                  setHasUnsavedChanges(true);
-                }}
-                className="w-4 h-4 accent-[#E85D2A]"
-              />
-            </label>
-          </>
-        )}
-
-        {/* Trim Duration for GIF & Video */}
-        {sourceKind !== "photo" && (
-          <div className="space-y-3 border-t border-[#2A2E35] pt-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[#F2F0EB] flex items-center gap-1.5">
-                <Scissors className="w-3.5 h-3.5 text-[#E85D2A]" />
-                Potong Durasi
-              </span>
-              <span className="font-mono-tabular text-xs text-[#8E939E]">
-                {formatSec(trimStartSec)} – {formatSec(trimEndSec)} ({formatSec(selectedSegDur)})
-              </span>
-            </div>
-
-            <div className="grid grid-cols-4 gap-1.5">
-              {[
-                { label: "3d", max: 3 },
-                { label: "5d", max: 5 },
-                { label: "8d", max: 8 },
-                { label: "Utuh", max: sourceDuration },
-              ].map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => applyQuickTrim(preset.max)}
-                  className="min-h-[36px] rounded-md bg-[#111214] hover:bg-[#202328] border border-[#2A2E35] text-xs font-medium text-[#F2F0EB] whitespace-nowrap"
-                >
-                  {preset.label}
+                  Potong Stiker Bersih (AI)
                 </button>
-              ))}
-            </div>
 
-            <div className="space-y-2">
-              <div>
-                <div className="flex justify-between text-[11px] mb-0.5">
-                  <span className="text-[#8E939E]">Mulai</span>
-                  <span className="font-mono-tabular text-[#F2F0EB]">{formatSec(trimStartSec)}</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.max(0.1, Number((sourceDuration - 0.3).toFixed(1)))}
-                  step={0.1}
-                  value={trimStartSec}
-                  onChange={(e) => {
-                    const nextStart = Number(e.target.value);
-                    setTrimStartSec(nextStart);
-                    if (trimEndSec < nextStart + 0.3) {
-                      setTrimEndSec(Math.min(sourceDuration, Number((nextStart + 0.3).toFixed(1))));
-                    }
-                    setHasUnsavedChanges(true);
-                  }}
-                  className="w-full accent-[#E85D2A] h-7"
-                />
-              </div>
-              <div>
-                <div className="flex justify-between text-[11px] mb-0.5">
-                  <span className="text-[#8E939E]">Akhir</span>
-                  <span className="font-mono-tabular text-[#F2F0EB]">{formatSec(trimEndSec)}</span>
-                </div>
-                <input
-                  type="range"
-                  min={Number(Math.min(sourceDuration, trimStartSec + 0.3).toFixed(1))}
-                  max={Math.max(0.5, Number(sourceDuration.toFixed(1)))}
-                  step={0.1}
-                  value={trimEndSec}
-                  onChange={(e) => {
-                    setTrimEndSec(Number(e.target.value));
-                    setHasUnsavedChanges(true);
-                  }}
-                  className="w-full accent-[#E85D2A] h-7"
-                />
-              </div>
-            </div>
-
-            {selectedSegDur > 8 && (
-              <p className="text-[11px] text-[#8E939E] leading-relaxed">
-                Animated WebP WA memakai 8 detik pertama segmen; ekspor Video Bersuara memakai durasi penuh {formatSec(selectedSegDur)}.
-              </p>
-            )}
-          </div>
-        )}
-
-        {/* Audio Control for Video */}
-        {sourceKind === "video" && (
-          <div className="space-y-2.5 border-t border-[#2A2E35] pt-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[#F2F0EB] flex items-center gap-1.5">
-                {muteAudio ? (
-                  <VolumeX className="w-3.5 h-3.5 text-[#8E939E]" />
-                ) : (
-                  <Volume2 className="w-3.5 h-3.5 text-[#2E9E66]" />
-                )}
-                Audio Stiker Video
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setMuteAudio((m) => !m);
-                  setHasUnsavedChanges(true);
-                }}
-                className={`min-h-[34px] px-2.5 rounded-md border text-xs font-medium whitespace-nowrap ${
-                  muteAudio
-                    ? "bg-[#111214] border-[#2A2E35] text-[#8E939E]"
-                    : "bg-[#2E9E66]/15 border-[#2E9E66]/50 text-[#F2F0EB]"
-                }`}
-              >
-                {muteAudio ? "Dibisukan" : "Suara Aktif"}
-              </button>
-            </div>
-
-            {!muteAudio && (
-              <div>
-                <div className="flex justify-between text-[11px] mb-0.5">
-                  <span className="text-[#8E939E]">Volume Suara</span>
-                  <span className="font-mono-tabular text-[#F2F0EB]">{volume}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={10}
-                  max={100}
-                  step={5}
-                  value={volume}
-                  onChange={(e) => {
-                    setVolume(Number(e.target.value));
-                    setHasUnsavedChanges(true);
-                  }}
-                  className="w-full accent-[#2E9E66] h-7"
-                />
-              </div>
-            )}
-
-            <p className="text-[11px] text-[#8E939E] leading-relaxed">
-              Animated WebP WA otomatis hening (standar WhatsApp). Audio disimpan penuh di ekspor Klip Video Stiker.
-            </p>
-          </div>
-        )}
-
-        {/* Frame, Border, Padding & Text */}
-        <div className="space-y-3 border-t border-[#2A2E35] pt-3">
-          {sourceKind !== "photo" && (
-            <>
-              <div className="space-y-1.5">
-                <span className="text-xs text-[#8E939E]">Bingkai Kanvas 512×512</span>
-                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#111214] border border-[#2A2E35]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFitMode("contain");
+                <label className="flex items-center justify-between gap-3 min-h-[44px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB] cursor-pointer">
+                  <span>Hapus Latar Otomatis</span>
+                  <input
+                    type="checkbox"
+                    checked={autoCutout}
+                    onChange={(e) => {
+                      setCutoutSource(null);
+                      setAutoCutout(e.target.checked);
                       setHasUnsavedChanges(true);
                     }}
-                    className={`min-h-[36px] rounded text-xs font-medium whitespace-nowrap ${
-                      fitMode === "contain" ? "bg-[#202328] text-[#F2F0EB]" : "text-[#8E939E]"
-                    }`}
-                  >
-                    Pas Utuh
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFitMode("cover");
-                      setHasUnsavedChanges(true);
-                    }}
-                    className={`min-h-[36px] rounded text-xs font-medium whitespace-nowrap ${
-                      fitMode === "cover" ? "bg-[#202328] text-[#F2F0EB]" : "text-[#8E939E]"
-                    }`}
-                  >
-                    Penuh Kotak 1:1
-                  </button>
+                    className="w-4 h-4 accent-[#E85D2A]"
+                  />
+                </label>
+
+                <p className="text-xs text-[#8E939E] leading-relaxed">
+                  Mode stiker foto otomatis dirender ke kanvas transparan 512×512 WebP agar siap langsung dipasang di WhatsApp (batas ≤ 100 KB).
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#F2F0EB]">Potong Durasi Animasi</span>
+                  <span className="font-mono-tabular text-xs text-[#8E939E]">
+                    {formatSec(trimStartSec)} – {formatSec(trimEndSec)} ({formatSec(selectedSegDur)})
+                  </span>
                 </div>
-              </div>
 
-              <div>
-                <div className="flex justify-between text-xs mb-1">
-                  <span className="text-[#8E939E]">Sudut Membulat</span>
-                  <span className="font-mono-tabular text-[#F2F0EB]">{cornerRadius} px</span>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    { label: "3d", max: 3 },
+                    { label: "5d", max: 5 },
+                    { label: "8d", max: 8 },
+                    { label: "Utuh", max: Math.min(8, sourceDuration) },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => applyQuickTrim(preset.max)}
+                      className="min-h-[38px] rounded-md bg-[#111214] hover:bg-[#202328] border border-[#2A2E35] text-xs font-medium text-[#F2F0EB] whitespace-nowrap"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={72}
-                  value={cornerRadius}
-                  onChange={(e) => {
-                    setCornerRadius(Number(e.target.value));
-                    setHasUnsavedChanges(true);
-                  }}
-                  className="w-full accent-[#E85D2A] h-7"
-                />
-              </div>
-            </>
-          )}
 
-          <div>
-            <div className="flex justify-between text-xs mb-1">
-              <span className="text-[#8E939E]">Tebal Garis Tepi</span>
-              <span className="font-mono-tabular text-[#F2F0EB]">{strokeWidth} px</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={28}
-              value={strokeWidth}
-              onChange={(e) => {
-                setStrokeWidth(Number(e.target.value));
-                setHasUnsavedChanges(true);
-              }}
-              className="w-full accent-[#E85D2A] h-7"
-            />
-          </div>
+                <div className="space-y-3">
+                  <div>
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="text-[#8E939E]">Titik Mulai</span>
+                      <span className="font-mono-tabular text-[#F2F0EB]">{formatSec(trimStartSec)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={Math.max(0.1, Number((sourceDuration - 0.3).toFixed(1)))}
+                      step={0.1}
+                      value={trimStartSec}
+                      onChange={(e) => {
+                        const nextStart = Number(e.target.value);
+                        setTrimStartSec(nextStart);
+                        if (trimEndSec < nextStart + 0.3) {
+                          setTrimEndSec(Math.min(sourceDuration, Number((nextStart + 0.3).toFixed(1))));
+                        }
+                        setHasUnsavedChanges(true);
+                      }}
+                      className="w-full accent-[#E85D2A] h-7"
+                    />
+                  </div>
 
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-xs text-[#8E939E]">Warna Garis</span>
-            <div className="flex items-center gap-1.5">
-              {["#FFFFFF", "#111214", "#E85D2A", "#FACC15"].map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => {
-                    setStrokeColor(c);
-                    setHasUnsavedChanges(true);
-                  }}
-                  style={{ backgroundColor: c }}
-                  aria-label={`Pilih warna ${c}`}
-                  className={`w-6 h-6 rounded-full border ${
-                    strokeColor === c ? "border-[#E85D2A] scale-110" : "border-[#2A2E35]"
-                  }`}
-                />
-              ))}
-              <input
-                type="color"
-                value={strokeColor}
-                onChange={(e) => {
-                  setStrokeColor(e.target.value);
-                  setHasUnsavedChanges(true);
-                }}
-                className="w-7 h-7 rounded bg-transparent border border-[#2A2E35]"
-              />
-            </div>
-          </div>
-
-          <div>
-            <div className="flex justify-between text-xs mb-1">
-              <span className="text-[#8E939E]">Jarak Tepi Kanvas</span>
-              <span className="font-mono-tabular text-[#F2F0EB]">{padding} px</span>
-            </div>
-            <input
-              type="range"
-              min={sourceKind === "photo" ? 16 : 0}
-              max={72}
-              value={padding}
-              onChange={(e) => {
-                setPadding(Number(e.target.value));
-                setHasUnsavedChanges(true);
-              }}
-              className="w-full accent-[#E85D2A] h-7"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <input
-              type="text"
-              value={topText}
-              onChange={(e) => {
-                setTopText(e.target.value);
-                setHasUnsavedChanges(true);
-              }}
-              placeholder="Teks atas stiker..."
-              className="w-full min-h-[40px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB]"
-            />
-            <input
-              type="text"
-              value={bottomText}
-              onChange={(e) => {
-                setBottomText(e.target.value);
-                setHasUnsavedChanges(true);
-              }}
-              placeholder="Teks bawah stiker..."
-              className="w-full min-h-[40px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB]"
-            />
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[#8E939E]">Warna Teks</span>
-              <input
-                type="color"
-                value={textColor}
-                onChange={(e) => {
-                  setTextColor(e.target.value);
-                  setHasUnsavedChanges(true);
-                }}
-                className="w-8 h-7 rounded bg-transparent border border-[#2A2E35]"
-              />
-            </div>
-          </div>
-        </div>
-
-        {error && (
-          <div className="p-3 rounded-lg bg-[#DC3E3E]/15 border border-[#DC3E3E]/40 text-xs text-[#F2F0EB] flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 text-[#DC3E3E] shrink-0 mt-0.5" />
-            <span className="leading-relaxed">{error}</span>
-          </div>
-        )}
-        {waNotice && (
-          <div className="p-3 rounded-lg bg-[#2E9E66]/15 border border-[#2E9E66]/40 text-xs text-[#F2F0EB] flex items-start gap-2">
-            <CheckCircle2 className="w-4 h-4 text-[#2E9E66] shrink-0 mt-0.5" />
-            <span className="leading-relaxed">{waNotice}</span>
-          </div>
-        )}
-
-        {exportingMode && (
-          <div className="space-y-1.5 p-3 rounded-lg bg-[#111214] border border-[#2A2E35]">
-            <div className="flex justify-between text-xs text-[#F2F0EB]">
-              <span>
-                {exportingMode === "webp"
-                  ? "Mengompres Animated WebP ≤ 500 KB..."
-                  : exportingMode === "video"
-                    ? "Merender Klip Video Stiker..."
-                    : exportingMode === "both"
-                      ? "Merender Animated WebP & Video..."
-                      : "Menyiapkan Paket Stiker..."}
-              </span>
-              <span className="font-mono-tabular text-[#E85D2A]">{exportProgress}%</span>
-            </div>
-            <div className="h-1.5 w-full rounded-full bg-[#202328] overflow-hidden">
-              <div
-                className="h-full bg-[#E85D2A] transition-all duration-150"
-                style={{ width: `${Math.max(5, exportProgress)}%` }}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Actions & WhatsApp Export */}
-        <div className="space-y-2.5 border-t border-[#2A2E35] pt-3">
-          <div className="space-y-1.5">
-            <label htmlFor="wa-pack-name" className="block text-[11px] text-[#8E939E]">
-              Nama Paket Stiker WhatsApp
-            </label>
-            <input
-              id="wa-pack-name"
-              type="text"
-              value={packName}
-              onChange={(e) => handlePackNameChange(e.target.value)}
-              placeholder="Atelier Frame Stickers"
-              className="w-full min-h-[38px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB] focus:outline-none focus:border-[#2E9E66]"
-            />
-          </div>
-
-          {/* WhatsApp Export Button */}
-          <button
-            type="button"
-            disabled={busyExport}
-            onClick={() => void handleAddToWhatsApp()}
-            className={`w-full min-h-[46px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-colors ${
-              packValidation.valid
-                ? "bg-[#2E9E66] hover:bg-[#268756] text-[#111214]"
-                : "bg-[#202328] hover:bg-[#2A2E35] text-[#8E939E] border border-[#2A2E35]"
-            }`}
-          >
-            {waLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            {packValidation.valid
-              ? `Tambah ke WhatsApp (${pack.length} Stiker)`
-              : `Tambah ke WhatsApp (${pack.length}/3 Stiker)`}
-          </button>
-
-          {!packValidation.valid && (
-            <p className="text-[11px] text-[#8E939E] leading-relaxed">
-              {pack.length === 0
-                ? "Paket stiker masih kosong. Ketuk 'Tambah ke Paket' di bawah untuk menyimpan stiker ke aplikasi."
-                : `Paket saat ini berisi ${pack.length} stiker. WhatsApp memerlukan minimal 3 stiker agar paket dapat ditambahkan.`}
-            </p>
-          )}
-
-          {/* Add to Pack & Direct Single Export */}
-          {sourceKind === "photo" ? (
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={busyExport || !stickerPreviewUrl}
-                onClick={() => void handleAddToPack()}
-                className="min-h-[44px] rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-1.5 whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5 text-[#E85D2A]" />
-                Tambah ke Paket
-              </button>
-              <button
-                type="button"
-                disabled={busyExport || !stickerPreviewUrl}
-                onClick={() => void handleExportStaticSingle()}
-                className="min-h-[44px] rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Simpan WebP
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {sourceKind === "video" && (
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-[#8E939E]">Format Klip Bersuara</span>
-                  <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#111214] border border-[#2A2E35]">
-                    {(["mp4", "webm"] as const).map((fmt) => (
-                      <button
-                        key={fmt}
-                        type="button"
-                        onClick={() => setVideoFormat(fmt)}
-                        className={`min-h-[30px] px-2.5 rounded text-[11px] font-semibold uppercase whitespace-nowrap ${
-                          videoFormat === fmt ? "bg-[#202328] text-[#F2F0EB]" : "text-[#8E939E]"
-                        }`}
-                      >
-                        {fmt}
-                      </button>
-                    ))}
+                  <div>
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="text-[#8E939E]">Titik Akhir</span>
+                      <span className="font-mono-tabular text-[#F2F0EB]">{formatSec(trimEndSec)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={Number(Math.min(sourceDuration, trimStartSec + 0.3).toFixed(1))}
+                      max={Math.max(0.5, Number(sourceDuration.toFixed(1)))}
+                      step={0.1}
+                      value={trimEndSec}
+                      onChange={(e) => {
+                        setTrimEndSec(Number(e.target.value));
+                        setHasUnsavedChanges(true);
+                      }}
+                      className="w-full accent-[#E85D2A] h-7"
+                    />
                   </div>
                 </div>
-              )}
 
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={busyExport || decodingMedia}
-                  onClick={() => void handleAddToPack()}
-                  className="min-h-[44px] px-2.5 rounded-lg bg-[#202328] hover:bg-[#2A2E35] disabled:opacity-50 border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <Plus className="w-3.5 h-3.5 text-[#E85D2A]" />
-                  Tambah ke Paket
-                </button>
-                <button
-                  type="button"
-                  disabled={busyExport || decodingMedia}
-                  onClick={() => void handleExportAnimatedWebp()}
-                  className="min-h-[44px] px-2.5 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] disabled:opacity-50 text-[#111214] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
-                >
-                  <Film className="w-3.5 h-3.5" />
-                  Animated WebP
-                </button>
-              </div>
+                <p className="text-xs text-[#8E939E] leading-relaxed">
+                  GIF dan video diproses menjadi stiker animasi Animated WebP tanpa suara (maks. 8 detik dan ukuran otomatis dikompres ≤ 500 KB sesuai standar WhatsApp).
+                </p>
+              </>
+            )}
+          </div>
+        );
 
-              {sourceKind === "video" && (
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={busyExport}
-                    onClick={() => void handleExportVideoSticker()}
-                    className="min-h-[44px] px-2.5 rounded-lg bg-[#202328] hover:bg-[#2A2E35] disabled:opacity-50 border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-1.5 whitespace-nowrap"
-                  >
-                    <Video className="w-3.5 h-3.5 text-[#2E9E66]" />
-                    Video Bersuara
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyExport}
-                    onClick={() => void handleExportBothWebpAndVideo()}
-                    className="min-h-[44px] px-2.5 rounded-lg bg-[#202328] hover:bg-[#2A2E35] disabled:opacity-50 border border-[#E85D2A]/50 text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-1.5 whitespace-nowrap"
-                  >
-                    <Download className="w-3.5 h-3.5 text-[#E85D2A]" />
-                    Simpan Keduanya
-                  </button>
+      case "style":
+        return (
+          <div className="space-y-3.5">
+            {sourceKind !== "photo" && (
+              <>
+                <div className="space-y-1.5">
+                  <span className="text-xs text-[#8E939E]">Bingkai Kanvas 512×512</span>
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#111214] border border-[#2A2E35]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFitMode("contain");
+                        setHasUnsavedChanges(true);
+                      }}
+                      className={`min-h-[38px] rounded text-xs font-medium whitespace-nowrap ${
+                        fitMode === "contain" ? "bg-[#202328] text-[#F2F0EB]" : "text-[#8E939E]"
+                      }`}
+                    >
+                      Pas Utuh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFitMode("cover");
+                        setHasUnsavedChanges(true);
+                      }}
+                      className={`min-h-[38px] rounded text-xs font-medium whitespace-nowrap ${
+                        fitMode === "cover" ? "bg-[#202328] text-[#F2F0EB]" : "text-[#8E939E]"
+                      }`}
+                    >
+                      Penuh Kotak 1:1
+                    </button>
+                  </div>
                 </div>
+
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="text-[#8E939E]">Sudut Membulat</span>
+                    <span className="font-mono-tabular text-[#F2F0EB]">{cornerRadius} px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={72}
+                    value={cornerRadius}
+                    onChange={(e) => {
+                      setCornerRadius(Number(e.target.value));
+                      setHasUnsavedChanges(true);
+                    }}
+                    className="w-full accent-[#E85D2A] h-7"
+                  />
+                </div>
+              </>
+            )}
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-[#8E939E]">Tebal Garis Tepi</span>
+                <span className="font-mono-tabular text-[#F2F0EB]">{strokeWidth} px</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={28}
+                value={strokeWidth}
+                onChange={(e) => {
+                  setStrokeWidth(Number(e.target.value));
+                  setHasUnsavedChanges(true);
+                }}
+                className="w-full accent-[#E85D2A] h-7"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs text-[#8E939E]">Warna Garis</span>
+              <div className="flex items-center gap-1.5">
+                {["#FFFFFF", "#111214", "#E85D2A", "#FACC15"].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => {
+                      setStrokeColor(c);
+                      setHasUnsavedChanges(true);
+                    }}
+                    style={{ backgroundColor: c }}
+                    aria-label={`Pilih warna garis ${c}`}
+                    className={`w-7 h-7 rounded-full border transition-transform ${
+                      strokeColor === c ? "border-[#E85D2A] scale-110" : "border-[#2A2E35]"
+                    }`}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={strokeColor}
+                  aria-label="Pilih warna garis kustom"
+                  onChange={(e) => {
+                    setStrokeColor(e.target.value);
+                    setHasUnsavedChanges(true);
+                  }}
+                  className="w-8 h-7 rounded bg-transparent border border-[#2A2E35]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-[#8E939E]">Jarak Tepi Kanvas</span>
+                <span className="font-mono-tabular text-[#F2F0EB]">{padding} px</span>
+              </div>
+              <input
+                type="range"
+                min={sourceKind === "photo" ? 16 : 0}
+                max={72}
+                value={padding}
+                onChange={(e) => {
+                  setPadding(Number(e.target.value));
+                  setHasUnsavedChanges(true);
+                }}
+                className="w-full accent-[#E85D2A] h-7"
+              />
+            </div>
+
+            <div className="space-y-2 pt-1 border-t border-[#2A2E35]">
+              <input
+                type="text"
+                value={topText}
+                onChange={(e) => {
+                  setTopText(e.target.value);
+                  setHasUnsavedChanges(true);
+                }}
+                placeholder="Teks atas stiker..."
+                className="w-full min-h-[40px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB] focus:outline-none focus:border-[#E85D2A]"
+              />
+              <input
+                type="text"
+                value={bottomText}
+                onChange={(e) => {
+                  setBottomText(e.target.value);
+                  setHasUnsavedChanges(true);
+                }}
+                placeholder="Teks bawah stiker..."
+                className="w-full min-h-[40px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB] focus:outline-none focus:border-[#E85D2A]"
+              />
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#8E939E]">Warna Teks</span>
+                <input
+                  type="color"
+                  value={textColor}
+                  aria-label="Warna teks stiker"
+                  onChange={(e) => {
+                    setTextColor(e.target.value);
+                    setHasUnsavedChanges(true);
+                  }}
+                  className="w-8 h-7 rounded bg-transparent border border-[#2A2E35]"
+                />
+              </div>
+            </div>
+          </div>
+        );
+
+      case "pack":
+        return (
+          <div className="space-y-3.5">
+            <div className="space-y-1.5">
+              <label htmlFor="wa-pack-name" className="block text-xs text-[#8E939E]">
+                Nama Paket Stiker WhatsApp
+              </label>
+              <input
+                id="wa-pack-name"
+                type="text"
+                value={packName}
+                onChange={(e) => handlePackNameChange(e.target.value)}
+                placeholder="Atelier Frame Stickers"
+                className="w-full min-h-[40px] px-3 rounded-lg bg-[#111214] border border-[#2A2E35] text-xs text-[#F2F0EB] focus:outline-none focus:border-[#2E9E66]"
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-xs text-[#8E939E]">
+              <span>
+                {packValidation.valid
+                  ? `Siap dipasang · ${pack.length} stiker`
+                  : `Syarat WA: ${pack.length}/3 stiker minimal`}
+              </span>
+              {pack.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleClearPack()}
+                  className="text-xs text-[#8E939E] hover:text-[#DC3E3E] whitespace-nowrap"
+                >
+                  Kosongkan
+                </button>
               )}
             </div>
-          )}
 
-          {/* Persistent Sticker Pack Preview List */}
-          {pack.length > 0 && (
-            <div className="border-t border-[#2A2E35] pt-3 space-y-2.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[#F2F0EB]">
-                  Paket Tersimpan ({pack.length})
-                </span>
-                <button
-                  type="button"
-                  disabled={busyExport}
-                  onClick={() => void handleExportPackZip()}
-                  className="text-xs font-semibold text-[#E85D2A] flex items-center gap-1 whitespace-nowrap"
-                >
-                  <Package className="w-3.5 h-3.5" />
-                  Ekspor ZIP
-                </button>
+            {pack.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-[#2A2E35] bg-[#111214] p-4 text-center space-y-2">
+                <p className="text-xs text-[#8E939E] leading-relaxed">
+                  Paket masih kosong. Ketuk <strong className="text-[#F2F0EB]">+ Paket</strong> di bilah atas untuk menyimpan stiker ini ke aplikasi.
+                </p>
               </div>
-              <div className="grid grid-cols-4 gap-1.5">
+            ) : (
+              <div className="grid grid-cols-4 gap-2">
                 {pack.map((item, idx) => (
                   <div
                     key={item.id}
-                    className="relative group aspect-square rounded bg-[#111214] border border-[#2A2E35] p-1 flex flex-col justify-between"
-                    title={`${item.name} · ${formatBytes(item.sizeBytes)}${
-                      item.companionVideoName ? " + Video Bersuara" : ""
-                    }`}
+                    className="relative group aspect-square rounded-lg bg-[#111214] border border-[#2A2E35] p-1 flex flex-col justify-between"
+                    title={`${item.name} · ${formatBytes(item.sizeBytes)}`}
                   >
                     <div className="flex-1 min-h-0 flex items-center justify-center">
                       <img
@@ -1892,7 +1367,7 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
                       />
                     </div>
                     <div className="shrink-0 pt-0.5 text-[9px] font-mono-tabular text-[#8E939E] truncate text-center leading-none">
-                      #{idx + 1} {item.companionVideoName ? "Anim+Suara" : item.isAnimated ? "Anim" : "Foto"}
+                      #{idx + 1} · {item.isAnimated ? "Anim" : "Foto"}
                     </div>
                     <button
                       type="button"
@@ -1905,10 +1380,546 @@ export const WaStickerStudio: React.FC<WaStickerStudioProps> = ({
                   </div>
                 ))}
               </div>
+            )}
+
+            <div className="space-y-2 pt-1 border-t border-[#2A2E35]">
+              <button
+                type="button"
+                disabled={busyExport}
+                onClick={() => void handleAddToWhatsApp()}
+                className={`w-full min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-colors ${
+                  packValidation.valid
+                    ? "bg-[#2E9E66] hover:bg-[#268756] text-[#111214]"
+                    : "bg-[#202328] hover:bg-[#2A2E35] text-[#8E939E] border border-[#2A2E35]"
+                }`}
+              >
+                {waLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                {packValidation.valid
+                  ? `Tambah ke WhatsApp (${pack.length} Stiker)`
+                  : `Tambah ke WhatsApp (${pack.length}/3 Stiker)`}
+              </button>
+
+              {pack.length > 0 && (
+                <button
+                  type="button"
+                  disabled={busyExport}
+                  onClick={() => void handleExportPackZip()}
+                  className="w-full min-h-[42px] px-4 rounded-xl bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] flex items-center justify-center gap-2 whitespace-nowrap"
+                >
+                  <Package className="w-4 h-4 text-[#E85D2A]" />
+                  Ekspor ZIP ({pack.length})
+                </button>
+              )}
+            </div>
+          </div>
+        );
+    }
+  };
+
+  return (
+    <div className="h-[100dvh] lg:h-[calc(100dvh-3.5rem)] flex flex-col bg-[#111214] overflow-hidden">
+      {/* Offscreen muted video driver for silent animated sticker preview */}
+      {sourceKind === "video" && (
+        <video
+          ref={videoElRef}
+          src={media.dataUrl}
+          playsInline
+          muted
+          className="hidden"
+          onLoadedMetadata={(e) => {
+            const vid = e.currentTarget;
+            if (Number.isFinite(vid.duration) && vid.duration > 0) {
+              setSourceDuration(vid.duration);
+              setTrimEndSec((prev) => Math.min(vid.duration, Math.max(0.5, prev)));
+            }
+          }}
+        />
+      )}
+
+      {/* Top Studio Editor Bar (Matching PhotoStudio layout) */}
+      <header
+        className="shrink-0 border-b border-[#2A2E35] bg-[#181A1E] px-2.5 sm:px-4"
+        style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+      >
+        <div className="h-[54px] flex items-center justify-between gap-2">
+          {/* Left: Back + Reset */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => (onBack ? onBack() : onMediaChange(null))}
+              aria-label="Kembali"
+              className="w-10 h-10 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] flex items-center justify-center text-[#F2F0EB] active:scale-95 transition-transform"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            {hasUnsavedChanges && (
+              <button
+                type="button"
+                onClick={handleResetEdits}
+                aria-label="Reset perubahan stiker"
+                title="Reset"
+                className="w-10 h-10 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] flex items-center justify-center text-[#8E939E] hover:text-[#F2F0EB] active:scale-95 transition-transform"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {/* Center Desktop Metadata (Unboxed typographic separators) */}
+          <div className="hidden md:flex items-center gap-2.5 min-w-0 text-xs text-[#8E939E]">
+            <span className="truncate max-w-[200px] text-[#F2F0EB] font-medium">{media.name}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-tabular shrink-0">
+              {sourceKind === "photo"
+                ? `512×512 · ${formatBytes(stickerBytes)}`
+                : `Animasi ${formatSec(selectedSegDur)}`}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-tabular shrink-0">Paket {pack.length}</span>
+          </div>
+
+          {/* Right: Ganti + Tambah ke Paket + Ekspor */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                confirmIfDirty ? confirmIfDirty(() => onMediaChange(null)) : onMediaChange(null)
+              }
+              aria-label="Ganti Media"
+              className="h-10 px-2.5 sm:px-3 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-medium text-[#F2F0EB] flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#8E939E]" />
+              <span className="hidden sm:inline">Ganti</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busyExport || decodingMedia || (sourceKind === "photo" && !stickerPreviewUrl)}
+              onClick={() => void handleAddToPack()}
+              className="h-10 px-3 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-semibold text-[#F2F0EB] flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 active:scale-[0.98] transition-all"
+            >
+              {exportingMode === "pack" ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E85D2A]" />
+              ) : justAddedToPack ? (
+                <Check className="w-3.5 h-3.5 text-[#2E9E66]" />
+              ) : (
+                <Plus className="w-3.5 h-3.5 text-[#E85D2A]" />
+              )}
+              <span>Paket ({pack.length})</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busyExport}
+              onClick={() => setExportOpen(true)}
+              className="h-10 px-3.5 sm:px-4 rounded-lg bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] font-semibold text-xs sm:text-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 active:scale-[0.98] transition-all"
+            >
+              <Download className="w-4 h-4" />
+              Ekspor
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Editor Body: Single Centered Canvas + Responsive Tool Deck */}
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+        {/* Single Central Canvas Stage */}
+        <div className="relative flex-1 min-h-0 flex flex-col items-center justify-center bg-[#111214] studio-dot-grid p-3 sm:p-6 overflow-y-auto">
+          {/* Preview View Switcher */}
+          <div className="mb-3 sm:mb-4 flex items-center justify-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-[#181A1E] border border-[#2A2E35]">
+              <button
+                type="button"
+                onClick={() => setPreviewMode("canvas")}
+                className={`min-h-[34px] px-3 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                  previewMode === "canvas" ? "bg-[#202328] text-[#F2F0EB]" : "text-[#8E939E] hover:text-[#F2F0EB]"
+                }`}
+              >
+                Kanvas 512×512
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewMode("chat")}
+                className={`min-h-[34px] px-3 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                  previewMode === "chat" ? "bg-[#202328] text-[#F2F0EB]" : "text-[#8E939E] hover:text-[#F2F0EB]"
+                }`}
+              >
+                Chat WA
+              </button>
+            </div>
+
+            {previewMode === "chat" && (
+              <div className="flex items-center gap-1 p-1 rounded-lg bg-[#181A1E] border border-[#2A2E35]">
+                <button
+                  type="button"
+                  onClick={() => setChatTheme("dark")}
+                  className={`min-h-[34px] px-2.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                    chatTheme === "dark" ? "bg-[#202328] text-[#F2F0EB]" : "text-[#8E939E] hover:text-[#F2F0EB]"
+                  }`}
+                >
+                  Gelap
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChatTheme("light")}
+                  className={`min-h-[34px] px-2.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                    chatTheme === "light" ? "bg-[#202328] text-[#F2F0EB]" : "text-[#8E939E] hover:text-[#F2F0EB]"
+                  }`}
+                >
+                  Terang
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Active Single Preview Container */}
+          {previewMode === "canvas" ? (
+            <div className="w-full max-w-[300px] sm:max-w-[380px] space-y-3">
+              <div className="relative aspect-square rounded-xl border border-[#2A2E35] alpha-checkerboard p-4 flex items-center justify-center overflow-hidden shadow-2xl">
+                {sourceKind === "photo" ? (
+                  stickerPreviewUrl && (
+                    <img
+                      src={stickerPreviewUrl}
+                      alt="Pratinjau stiker WhatsApp"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-contain"
+                    />
+                  )
+                ) : (
+                  <>
+                    <canvas
+                      ref={mainCanvasRef}
+                      width={512}
+                      height={512}
+                      className="w-full h-full object-contain"
+                    />
+                    {decodingMedia && (
+                      <div className="absolute inset-0 bg-[#111214]/75 flex flex-col items-center justify-center gap-2 text-xs text-[#F2F0EB]">
+                        <Loader2 className="w-5 h-5 animate-spin text-[#E85D2A]" />
+                        <span>Membaca frame animasi...</span>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {sourceKind === "photo" ? (
+                <div className="text-center font-mono-tabular text-xs text-[#8E939E]">
+                  512 × 512 px · {formatBytes(stickerBytes)}{" "}
+                  <span className={stickerBytes > 100_000 ? "text-[#DC3E3E]" : "text-[#2E9E66]"}>
+                    {stickerBytes > 100_000 ? "· Melebihi 100 KB" : "· Lolos ≤ 100 KB WA"}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <button
+                    type="button"
+                    onClick={() => setIsPlaying((p) => !p)}
+                    className="min-h-[38px] px-3 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-medium text-[#F2F0EB] flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    {isPlaying ? <Pause className="w-3.5 h-3.5 text-[#E85D2A]" /> : <Play className="w-3.5 h-3.5 text-[#E85D2A]" />}
+                    {isPlaying ? "Jeda" : "Putar"}
+                  </button>
+                  <span className="font-mono-tabular text-xs text-[#8E939E]">
+                    {formatSec(playheadSec)} / {formatSec(selectedSegDur)}
+                    {animatedWebpInfo ? ` · ${formatBytes(animatedWebpInfo.bytes)}` : ""}
+                  </span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="w-full max-w-[360px] space-y-3">
+              <div
+                className={`rounded-2xl border border-[#2A2E35] p-5 space-y-3 shadow-2xl ${
+                  chatTheme === "dark" ? "bg-[#0B141A]" : "bg-[#EFEAE2]"
+                }`}
+              >
+                <div
+                  className={`max-w-[82%] rounded-xl px-3.5 py-2 text-xs ${
+                    chatTheme === "dark" ? "bg-[#202328] text-[#E9EDEF]" : "bg-white text-[#111B21]"
+                  }`}
+                >
+                  {sourceKind === "photo" ? "Kirim paket stiker barunya!" : "Kirim stiker animasinya!"}
+                </div>
+
+                <div className="flex justify-end">
+                  <div className="relative w-44 h-44 flex items-center justify-center">
+                    {sourceKind === "photo" ? (
+                      stickerPreviewUrl && (
+                        <img
+                          src={stickerPreviewUrl}
+                          alt="Stiker dalam obrolan"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain drop-shadow-md"
+                        />
+                      )
+                    ) : (
+                      <canvas
+                        ref={chatCanvasRef}
+                        width={512}
+                        height={512}
+                        className="w-full h-full object-contain drop-shadow-md"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  {sourceKind !== "photo" ? (
+                    <button
+                      type="button"
+                      onClick={() => setIsPlaying((p) => !p)}
+                      className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                        chatTheme === "dark"
+                          ? "bg-[#202C33] border-[#2A3942] text-[#E9EDEF]"
+                          : "bg-white border-[#D1D7DB] text-[#111B21]"
+                      }`}
+                    >
+                      {isPlaying ? <Pause className="w-3.5 h-3.5 text-[#E85D2A]" /> : <Play className="w-3.5 h-3.5 text-[#E85D2A]" />}
+                      {isPlaying ? "Jeda" : "Putar"}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <span
+                    className={`text-[11px] font-mono-tabular ${
+                      chatTheme === "dark" ? "text-[#8696A0]" : "text-[#667781]"
+                    }`}
+                  >
+                    20:14 ✓✓
+                  </span>
+                </div>
+              </div>
             </div>
           )}
         </div>
-      </aside>
+
+        {/* Tool Controls Deck (Bottom Sheet on Mobile, Right Studio Panel on Desktop) */}
+        <aside
+          className="shrink-0 w-full lg:w-[368px] border-t lg:border-t-0 lg:border-l border-[#2A2E35] bg-[#14161A] lg:bg-[#181A1E] flex flex-col lg:min-h-0"
+          style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
+        >
+          {/* Desktop Top Tab Selector */}
+          <div className="hidden lg:grid grid-cols-3 gap-1 p-2.5 border-b border-[#2A2E35] bg-[#111214] shrink-0">
+            {EDITOR_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`min-h-[38px] px-2 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                    active
+                      ? "bg-[#E85D2A]/15 border border-[#E85D2A]/60 text-[#F2F0EB]"
+                      : "border border-transparent text-[#8E939E] hover:text-[#F2F0EB] hover:bg-[#181A1E]"
+                  }`}
+                >
+                  <Icon className={`w-3.5 h-3.5 ${active ? "text-[#E85D2A]" : ""}`} />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Inline Error / Success Feedback & Progress Bar */}
+          {(error || waNotice || exportingMode) && (
+            <div className="px-3.5 pt-2.5 lg:px-4 lg:pt-3 space-y-2 shrink-0">
+              {exportingMode && (
+                <div className="space-y-1.5 p-2.5 rounded-lg bg-[#111214] border border-[#2A2E35]">
+                  <div className="flex justify-between text-xs text-[#F2F0EB]">
+                    <span>
+                      {exportingMode === "webp"
+                        ? "Mengompres Animated WebP ≤ 500 KB..."
+                        : "Menyimpan ke paket aplikasi..."}
+                    </span>
+                    <span className="font-mono-tabular text-[#E85D2A]">{exportProgress}%</span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-[#202328] overflow-hidden">
+                    <div
+                      className="h-full bg-[#E85D2A] transition-all duration-150"
+                      style={{ width: `${Math.max(8, exportProgress)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {error && (
+                <AiErrorBanner
+                  message={error}
+                  showSettingsAction={errorNeedsSettings}
+                  onOpenAiSettings={onOpenAiSettings}
+                />
+              )}
+
+              {waNotice && (
+                <div className="p-2.5 rounded-lg bg-[#2E9E66]/15 border border-[#2E9E66]/40 text-xs text-[#F2F0EB] flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-[#2E9E66] shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">{waNotice}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Active Tool Control Panel */}
+          <div className="px-3.5 py-3 lg:p-4 max-h-[34dvh] lg:max-h-none overflow-y-auto lg:flex-1">
+            {renderTabPanelContent()}
+          </div>
+
+          {/* Mobile Bottom Icon Tab Strip */}
+          <nav
+            aria-label="Alat pembuat stiker"
+            className="lg:hidden flex items-center justify-between gap-1 px-2 py-1 border-t border-[#2A2E35] bg-[#111214]"
+          >
+            {EDITOR_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex-1 min-h-[52px] px-1.5 rounded-lg flex flex-col items-center justify-center gap-1 transition-colors ${
+                    active ? "text-[#E85D2A]" : "text-[#8E939E] hover:text-[#F2F0EB]"
+                  }`}
+                >
+                  <Icon className="w-[18px] h-[18px]" />
+                  <span className="text-[11px] font-medium whitespace-nowrap">{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+      </div>
+
+      {/* Unified Export Modal Sheet */}
+      {exportOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#111214]/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 touch-none overscroll-none"
+          onClick={() => !busyExport && setExportOpen(false)}
+        >
+          <div
+            data-modal-scroll="true"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain touch-pan-y rounded-t-2xl sm:rounded-2xl border border-[#2A2E35] bg-[#181A1E] p-4 sm:p-5 space-y-4 shadow-2xl"
+            style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-semibold text-[#F2F0EB]">Ekspor Stiker & Paket</h3>
+                <p className="text-xs text-[#8E939E] font-mono-tabular">
+                  {sourceKind === "photo"
+                    ? `Stiker Foto · ${formatBytes(stickerBytes)}`
+                    : `Stiker Animasi · Durasi ${formatSec(selectedSegDur)}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busyExport}
+                onClick={() => setExportOpen(false)}
+                aria-label="Tutup dialog ekspor"
+                className="w-10 h-10 rounded-lg border border-[#2A2E35] bg-[#111214] text-[#8E939E] hover:text-[#F2F0EB] flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {exportingMode && (
+              <div className="space-y-1.5 p-3 rounded-lg bg-[#111214] border border-[#2A2E35]">
+                <div className="flex justify-between text-xs text-[#F2F0EB]">
+                  <span>
+                    {exportingMode === "webp"
+                      ? "Mengompres Animated WebP ≤ 500 KB..."
+                      : "Menyiapkan berkas paket..."}
+                  </span>
+                  <span className="font-mono-tabular text-[#E85D2A]">{exportProgress}%</span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-[#202328] overflow-hidden">
+                  <div
+                    className="h-full bg-[#E85D2A] transition-all duration-150"
+                    style={{ width: `${Math.max(8, exportProgress)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {error && (
+              <AiErrorBanner
+                message={error}
+                showSettingsAction={errorNeedsSettings}
+                onOpenAiSettings={onOpenAiSettings}
+              />
+            )}
+
+            {waNotice && (
+              <div className="p-3 rounded-lg bg-[#2E9E66]/15 border border-[#2E9E66]/40 text-xs text-[#F2F0EB] flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[#2E9E66] shrink-0 mt-0.5" />
+                <span className="leading-relaxed">{waNotice}</span>
+              </div>
+            )}
+
+            {/* Option 1: Export WhatsApp Pack */}
+            <div className="space-y-2.5 rounded-xl bg-[#111214] border border-[#2A2E35] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#F2F0EB]">
+                  Paket WhatsApp ({pack.length} stiker)
+                </span>
+                <span className="text-xs font-mono-tabular text-[#8E939E]">
+                  {packValidation.valid ? "Siap ekspor" : `Min. 3 stiker`}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                disabled={busyExport}
+                onClick={() => void handleAddToWhatsApp()}
+                className={`w-full min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-colors ${
+                  packValidation.valid
+                    ? "bg-[#2E9E66] hover:bg-[#268756] text-[#111214]"
+                    : "bg-[#202328] hover:bg-[#2A2E35] text-[#8E939E] border border-[#2A2E35]"
+                }`}
+              >
+                {waLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                {packValidation.valid
+                  ? `Tambah ke WhatsApp (${pack.length} Stiker)`
+                  : `Tambah ke WhatsApp (${pack.length}/3 Stiker)`}
+              </button>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={busyExport || decodingMedia || (sourceKind === "photo" && !stickerPreviewUrl)}
+                  onClick={() => void handleAddToPack()}
+                  className="min-h-[40px] px-3 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-medium text-[#F2F0EB] flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[#E85D2A]" />
+                  Masukkan Stiker Ini
+                </button>
+                <button
+                  type="button"
+                  disabled={busyExport || pack.length === 0}
+                  onClick={() => void handleExportPackZip()}
+                  className="min-h-[40px] px-3 rounded-lg bg-[#202328] hover:bg-[#2A2E35] border border-[#2A2E35] text-xs font-medium text-[#F2F0EB] flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-40"
+                >
+                  <Package className="w-3.5 h-3.5 text-[#E85D2A]" />
+                  Unduh Paket (.zip)
+                </button>
+              </div>
+            </div>
+
+            {/* Option 2: Single WebP Export */}
+            <button
+              type="button"
+              disabled={busyExport || decodingMedia || (sourceKind === "photo" && !stickerPreviewUrl)}
+              onClick={() => void handleExportSingleWebp()}
+              className="w-full min-h-[46px] px-4 rounded-xl bg-[#E85D2A] hover:bg-[#D34E1E] text-[#111214] font-semibold text-sm flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50"
+            >
+              <Download className="w-4 h-4" />
+              {sourceKind === "photo" ? "Simpan Stiker Ini (.webp)" : "Simpan Animated WebP (.webp)"}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

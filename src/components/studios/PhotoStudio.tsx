@@ -25,12 +25,19 @@ import {
 } from "lucide-react";
 import { MediaDropPrompt } from "../MediaDropPrompt";
 import { PhotoCropOverlay } from "./PhotoCropOverlay";
+import { useBodyScrollLock } from "../../hooks/useBodyScrollLock";
 import {
   DEFAULT_PHOTO_GRADE,
   renderPhotoFilterThumbnails,
   renderPhotoStudioGrade,
 } from "../../services/imageEngine";
-import { formatBytes, requestAiAnalysis, triggerFileDownload } from "../../services/runtimeBridge";
+import { AiErrorBanner } from "../AiErrorBanner";
+import {
+  formatBytes,
+  isAiSettingsError,
+  requestAiAnalysis,
+  triggerFileDownload,
+} from "../../services/runtimeBridge";
 import {
   EditorExitGuard,
   ExportJob,
@@ -46,6 +53,7 @@ interface PhotoStudioProps {
   onMediaChange: (m: WorkspaceMedia | null) => void;
   onExportComplete: (job: ExportJob) => void;
   onBack?: () => void;
+  onOpenAiSettings?: () => void;
   registerExitGuard?: (guard: EditorExitGuard | null) => void;
   confirmIfDirty?: (action: () => void) => void;
 }
@@ -162,6 +170,7 @@ export const PhotoStudio: React.FC<PhotoStudioProps> = ({
   onMediaChange,
   onExportComplete,
   onBack,
+  onOpenAiSettings,
   registerExitGuard,
   confirmIfDirty,
 }) => {
@@ -186,6 +195,7 @@ export const PhotoStudio: React.FC<PhotoStudioProps> = ({
   const [quality, setQuality] = useState(92);
   const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  useBodyScrollLock(exportOpen);
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [neutralBeforeUrl, setNeutralBeforeUrl] = useState<string | null>(null);
@@ -203,6 +213,8 @@ export const PhotoStudio: React.FC<PhotoStudioProps> = ({
 
   const [aiLoading, setAiLoading] = useState(false);
   const [aiNote, setAiNote] = useState<string | null>(null);
+  const [aiNoteIsError, setAiNoteIsError] = useState(false);
+  const [aiNeedsSettings, setAiNeedsSettings] = useState(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
@@ -565,6 +577,8 @@ export const PhotoStudio: React.FC<PhotoStudioProps> = ({
   const handleAiAutoGrade = async () => {
     setAiLoading(true);
     setAiNote(null);
+    setAiNoteIsError(false);
+    setAiNeedsSettings(false);
     try {
       const res = await requestAiAnalysis({
         prompt:
@@ -585,6 +599,8 @@ export const PhotoStudio: React.FC<PhotoStudioProps> = ({
       }
       setAiNote(res.summary || res.headline || "Keseimbangan warna AI diterapkan.");
     } catch (err) {
+      setAiNoteIsError(true);
+      setAiNeedsSettings(isAiSettingsError(err));
       setAiNote(err instanceof Error ? err.message : "Saran warna AI gagal.");
     } finally {
       setAiLoading(false);
@@ -937,9 +953,17 @@ export const PhotoStudio: React.FC<PhotoStudioProps> = ({
               {aiLoading ? "Menganalisis pencahayaan & warna..." : "Penyeimbang Warna AI Otomatis"}
             </button>
             {aiNote ? (
-              <p className="text-xs text-[#F2F0EB] bg-[#111214] border border-[#2A2E35] rounded-lg p-2.5 leading-relaxed">
-                {aiNote}
-              </p>
+              aiNoteIsError ? (
+                <AiErrorBanner
+                  message={aiNote}
+                  showSettingsAction={aiNeedsSettings}
+                  onOpenAiSettings={onOpenAiSettings}
+                />
+              ) : (
+                <p className="text-xs text-[#F2F0EB] bg-[#111214] border border-[#2A2E35] rounded-lg p-2.5 leading-relaxed">
+                  {aiNote}
+                </p>
+              )
             ) : (
               <p className="text-[11px] text-[#8E939E] leading-relaxed">
                 AI menganalisis eksposur, kontras, saturasi, dan kehangatan foto lalu menerapkannya secara non-destruktif (bisa Undo).
@@ -1423,12 +1447,13 @@ export const PhotoStudio: React.FC<PhotoStudioProps> = ({
       {/* Export Options Modal / Sheet */}
       {exportOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#111214]/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-[#111214]/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 touch-none overscroll-none"
           onClick={() => !exporting && setExportOpen(false)}
         >
           <div
+            data-modal-scroll="true"
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-[#2A2E35] bg-[#181A1E] p-4 sm:p-5 space-y-4 shadow-2xl"
+            className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain touch-pan-y rounded-t-2xl sm:rounded-2xl border border-[#2A2E35] bg-[#181A1E] p-4 sm:p-5 space-y-4 shadow-2xl"
             style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}
           >
             <div className="flex items-center justify-between gap-3">

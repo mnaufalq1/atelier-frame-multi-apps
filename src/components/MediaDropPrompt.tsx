@@ -151,7 +151,7 @@ export const MediaDropPrompt: React.FC<MediaDropPromptProps> = ({
                 <div className="text-sm font-medium text-[#F2F0EB]">Gunakan Video Sampel 3 Detik (640×360 WebM)</div>
                 <div className="text-xs text-[#8E939E]">
                   {mode === "sticker"
-                    ? "Cocok untuk uji coba stiker gerak Animated WebP & klip kotak"
+                    ? "Cocok untuk uji coba stiker gerak Animated WebP tanpa suara"
                     : "Digunakan untuk sampel ujicoba potong, filter warna, GIF & WAV"}
                 </div>
               </div>

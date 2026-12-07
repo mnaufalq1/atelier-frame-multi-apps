@@ -2,13 +2,20 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Plus, RotateCw, Trash2, ArrowUp, ArrowDown, ScanText, Loader2, FileText } from "lucide-react";
 import { SAMPLE_IMAGES, loadSampleAsWorkspaceMedia } from "../../data/samples";
 import { generatePdfDocument } from "../../services/pdfEngine";
-import { fileToWorkspaceMedia, requestAiAnalysis, triggerFileDownload } from "../../services/runtimeBridge";
+import { AiErrorBanner } from "../AiErrorBanner";
+import {
+  fileToWorkspaceMedia,
+  isAiSettingsError,
+  requestAiAnalysis,
+  triggerFileDownload,
+} from "../../services/runtimeBridge";
 import { EditorExitGuard, ExportJob, PdfPageDraft, WorkspaceMedia } from "../../types/studio";
 
 interface PdfMakerStudioProps {
   initialMedia: WorkspaceMedia | null;
   onClearInitialMedia?: () => void;
   onExportComplete: (job: ExportJob) => void;
+  onOpenAiSettings?: () => void;
   registerExitGuard?: (guard: EditorExitGuard | null) => void;
 }
 
@@ -16,6 +23,7 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({
   initialMedia,
   onClearInitialMedia,
   onExportComplete,
+  onOpenAiSettings,
   registerExitGuard,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -27,6 +35,7 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({
   const [building, setBuilding] = useState(false);
   const [aiOcrLoading, setAiOcrLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorNeedsSettings, setErrorNeedsSettings] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
   useEffect(() => {
@@ -139,11 +148,13 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({
   const handleAiOcrExtract = async () => {
     const firstImg = pages.find((p) => p.kind === "image");
     if (!firstImg) {
+      setErrorNeedsSettings(false);
       setError("Tambahkan minimal satu halaman gambar untuk menjalankan OCR teks AI.");
       return;
     }
     setAiOcrLoading(true);
     setError(null);
+    setErrorNeedsSettings(false);
     try {
       const res = await requestAiAnalysis({
         prompt: "Extract any visible text from this image and summarize the key visual subject cleanly as Markdown notes for a PDF page.",
@@ -155,6 +166,7 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({
       setTextContent((prev) => (prev.trim() ? `${prev}\n\n${block}` : block));
       setHasUnsavedChanges(true);
     } catch (err) {
+      setErrorNeedsSettings(isAiSettingsError(err));
       setError(err instanceof Error ? err.message : "OCR AI gagal.");
     } finally {
       setAiOcrLoading(false);
@@ -455,7 +467,13 @@ export const PdfMakerStudio: React.FC<PdfMakerStudioProps> = ({
           />
         </div>
 
-        {error && <div className="p-2.5 rounded-lg bg-[#DC3E3E]/15 border border-[#DC3E3E]/40 text-xs text-[#F2F0EB]">{error}</div>}
+        {error && (
+          <AiErrorBanner
+            message={error}
+            showSettingsAction={errorNeedsSettings}
+            onOpenAiSettings={onOpenAiSettings}
+          />
+        )}
 
         <button
           type="button"

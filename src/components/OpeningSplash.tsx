@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 
 interface OpeningSplashProps {
   visible: boolean;
@@ -150,6 +151,9 @@ export function OpeningSplash({
     onCompleteRef.current();
   };
 
+  const isActive = visible && !dismissing;
+  useBodyScrollLock(isActive);
+
   if (forceUnmounted) {
     return null;
   }
@@ -162,7 +166,6 @@ export function OpeningSplash({
         : "Menyiapkan ruang kerja";
 
   const scaleValue = Math.max(0.08, Math.min(1, currentProgressRef.current / 100));
-  const isActive = visible && !dismissing;
 
   return (
     <AnimatePresence>
@@ -176,7 +179,7 @@ export function OpeningSplash({
             opacity: 0,
             transition: { duration: prefersReducedMotion ? 0.08 : 0.24, ease: EASE_TACTILE },
           }}
-          className={`fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#111214] px-6 py-8 text-[#F2F0EB] studio-dot-grid select-none ${
+          className={`fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden touch-none overscroll-none bg-[#111214] px-6 py-8 text-[#F2F0EB] studio-dot-grid select-none ${
             isActive ? "pointer-events-auto" : "pointer-events-none"
           }`}
           style={{

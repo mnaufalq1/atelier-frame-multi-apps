@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { STUDIO_TOOLS } from "../data/samples";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import { ToolCategory, ToolId } from "../types/studio";
 
 export function getToolIcon(id: ToolId) {
@@ -94,6 +95,8 @@ export const StudioShell: React.FC<StudioShellProps> = ({
       setUncontrolledMobileToolsOpen(next);
     }
   };
+
+  useBodyScrollLock(mobileToolsOpen);
 
   useEffect(() => {
     if (!mobileToolsOpen) return;
@@ -360,7 +363,10 @@ export const StudioShell: React.FC<StudioShellProps> = ({
         </aside>
 
         {/* Main Studio Viewport (Consistent Subtle Dot Grid Canvas) */}
-        <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto overflow-x-hidden studio-dot-grid">
+        <main
+          data-studio-main="true"
+          className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto overflow-x-hidden studio-dot-grid"
+        >
           {children}
         </main>
       </div>
@@ -457,16 +463,17 @@ export const StudioShell: React.FC<StudioShellProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0.08 : 0.22, ease: "easeOut" }}
-            className="lg:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end"
+            className="lg:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end touch-none overscroll-none"
             onClick={() => setMobileToolsOpen(false)}
           >
             <motion.div
+              data-modal-scroll="true"
               initial={prefersReducedMotion ? { opacity: 0 } : { y: "100%" }}
               animate={prefersReducedMotion ? { opacity: 1 } : { y: 0 }}
               exit={prefersReducedMotion ? { opacity: 0 } : { y: "100%" }}
               transition={{ duration: prefersReducedMotion ? 0.1 : 0.32, ease: EASE_TACTILE }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-h-[82dvh] rounded-t-2xl bg-[#181A1E] border-t border-[#2A2E35] overflow-y-auto p-4 pb-8 space-y-4 shadow-2xl"
+              className="w-full max-h-[82dvh] rounded-t-2xl bg-[#181A1E] border-t border-[#2A2E35] overflow-y-auto overscroll-contain touch-pan-y p-4 pb-8 space-y-4 shadow-2xl"
               style={{ paddingBottom: "max(2rem, env(safe-area-inset-bottom, 0px))" }}
             >
               <div className="w-10 h-1 rounded-full bg-[#3A404A] mx-auto" />

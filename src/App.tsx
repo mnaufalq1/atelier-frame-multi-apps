@@ -21,6 +21,7 @@ import { FileOptimizerStudio } from "./components/studios/FileOptimizerStudio";
 import {
   clearExportHistory,
   getRuntimeInfo,
+  hydrateSettingsFromNative,
   isTauriRuntime,
   loadExportHistory,
   saveExportJob,
@@ -82,6 +83,7 @@ export default function App() {
   const pendingLeaveActionRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    void hydrateSettingsFromNative();
     void getRuntimeInfo()
       .then((info) => setRuntimeLabel(info.platformLabel))
       .finally(() => setRuntimeReady(true));
@@ -297,6 +299,13 @@ export default function App() {
     [dismissExitToast]
   );
 
+  const openAiSettings = useCallback(() => {
+    requestProtectedAction(() => {
+      performNavigateToTool("settings");
+      navigateToSettingsSection("ai");
+    });
+  }, [navigateToSettingsSection, performNavigateToTool, requestProtectedAction]);
+
   // Step-by-step back navigation: Mobile Studios Sheet -> Save/Discard Modal -> Settings Sub-page -> Visited Pages -> Double-Back Exit at Home
   const handleBackNavigation = useCallback(
     (allowExitAtHome: boolean, skipEditorGuard = false) => {
@@ -467,6 +476,7 @@ export default function App() {
             onMediaChange={setActiveImageMedia}
             onExportComplete={handleExportComplete}
             onSendToTool={(tool, m) => handleLaunchTool(tool, m, true)}
+            onOpenAiSettings={openAiSettings}
             registerExitGuard={registerExitGuard}
             confirmIfDirty={requestProtectedAction}
           />
@@ -478,6 +488,7 @@ export default function App() {
             onMediaChange={setActiveImageMedia}
             onExportComplete={handleExportComplete}
             onSendToTool={(tool, m) => handleLaunchTool(tool, m, true)}
+            onOpenAiSettings={openAiSettings}
             registerExitGuard={registerExitGuard}
             confirmIfDirty={requestProtectedAction}
           />
@@ -489,6 +500,7 @@ export default function App() {
             onMediaChange={setActiveImageMedia}
             onExportComplete={handleExportComplete}
             onBack={() => handleBackNavigation(false)}
+            onOpenAiSettings={openAiSettings}
             registerExitGuard={registerExitGuard}
             confirmIfDirty={requestProtectedAction}
           />
@@ -509,6 +521,8 @@ export default function App() {
             media={activeStickerMedia}
             onMediaChange={setActiveStickerMedia}
             onExportComplete={handleExportComplete}
+            onBack={() => handleBackNavigation(false)}
+            onOpenAiSettings={openAiSettings}
             registerExitGuard={registerExitGuard}
             confirmIfDirty={requestProtectedAction}
           />
@@ -547,6 +561,7 @@ export default function App() {
             initialMedia={activeDocMedia}
             onClearInitialMedia={() => setActiveDocMedia(null)}
             onExportComplete={handleExportComplete}
+            onOpenAiSettings={openAiSettings}
             registerExitGuard={registerExitGuard}
           />
         );
@@ -593,6 +608,7 @@ export default function App() {
     activeTool === "settings" && settingsSection ? SETTINGS_SECTION_TITLES[settingsSection] : undefined;
   const hideMobileChrome =
     (activeTool === "photo-studio" && activeImageMedia?.kind === "image") ||
+    (activeTool === "wa-sticker" && activeStickerMedia !== null) ||
     (activeTool === "video-studio" && activeVideoMedia?.kind === "video");
 
   return (

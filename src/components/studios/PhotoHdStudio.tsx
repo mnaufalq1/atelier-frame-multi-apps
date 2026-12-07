@@ -1,9 +1,15 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Download, Wand2, Loader2, RefreshCw, ArrowRight } from "lucide-react";
+import { AiErrorBanner } from "../AiErrorBanner";
 import { MediaDropPrompt } from "../MediaDropPrompt";
 import { SplitCompareCanvas } from "../SplitCompareCanvas";
 import { renderPhotoHdPreview } from "../../services/imageEngine";
-import { formatBytes, requestAiImageEdit, triggerFileDownload } from "../../services/runtimeBridge";
+import {
+  formatBytes,
+  isAiSettingsError,
+  requestAiImageEdit,
+  triggerFileDownload,
+} from "../../services/runtimeBridge";
 import { EditorExitGuard, ExportJob, ToolId, WorkspaceMedia } from "../../types/studio";
 
 interface PhotoHdStudioProps {
@@ -11,6 +17,7 @@ interface PhotoHdStudioProps {
   onMediaChange: (m: WorkspaceMedia | null) => void;
   onExportComplete: (job: ExportJob) => void;
   onSendToTool: (tool: ToolId, m: WorkspaceMedia) => void;
+  onOpenAiSettings?: () => void;
   registerExitGuard?: (guard: EditorExitGuard | null) => void;
   confirmIfDirty?: (action: () => void) => void;
 }
@@ -20,6 +27,7 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
   onMediaChange,
   onExportComplete,
   onSendToTool,
+  onOpenAiSettings,
   registerExitGuard,
   confirmIfDirty,
 }) => {
@@ -34,11 +42,13 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
   const [rendering, setRendering] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorNeedsSettings, setErrorNeedsSettings] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
   useEffect(() => {
     setAiUrl(null);
     setError(null);
+    setErrorNeedsSettings(false);
     setHasUnsavedChanges(false);
   }, [media?.id]);
 
@@ -141,6 +151,7 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
   const handleAiRestore = async () => {
     setAiLoading(true);
     setError(null);
+    setErrorNeedsSettings(false);
     try {
       const res = await requestAiImageEdit({
         mode: "photo-hd",
@@ -157,6 +168,7 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
         bytes: Math.round((res.imageDataUrl.length * 3) / 4),
       });
     } catch (err) {
+      setErrorNeedsSettings(isAiSettingsError(err));
       setError(err instanceof Error ? err.message : "Restorasi AI HD gagal.");
     } finally {
       setAiLoading(false);
@@ -335,7 +347,13 @@ export const PhotoHdStudio: React.FC<PhotoHdStudioProps> = ({
           )}
         </div>
 
-        {error && <div className="p-2.5 rounded-lg bg-[#DC3E3E]/15 border border-[#DC3E3E]/40 text-xs text-[#F2F0EB]">{error}</div>}
+        {error && (
+          <AiErrorBanner
+            message={error}
+            showSettingsAction={errorNeedsSettings}
+            onOpenAiSettings={onOpenAiSettings}
+          />
+        )}
 
         {/* Cross-tool handoff */}
         <div className="pt-3 border-t border-[#2A2E35] space-y-2">

@@ -242,6 +242,55 @@ export async function getRuntimeInfo(): Promise<{
   };
 }
 
+export async function hydrateSettingsFromNative(): Promise<StudioSettings> {
+  const local = loadSettings();
+  if (!isTauriRuntime()) return local;
+  try {
+    const native = await invokeTauri<{
+      geminiApiKey?: string;
+      textModel?: string;
+      imageModel?: string;
+      defaultImageFormat?: string;
+      defaultQuality?: number;
+      companionServerUrl?: string;
+    }>("load_studio_settings");
+
+    const merged: StudioSettings = {
+      geminiApiKey: local.geminiApiKey?.trim() ? local.geminiApiKey : (native.geminiApiKey || ""),
+      preferredTextModel:
+        native.textModel === "gemini-4-neon" || local.preferredTextModel === "gemini-4-neon"
+          ? local.preferredTextModel
+          : "gemini-4-hydrogen",
+      preferredImageModel:
+        local.preferredImageModel ||
+        (native.imageModel === "gemini-nano-banana-2.1"
+          ? "gemini-nano-banana-2.1"
+          : "gemini-3.1-flash-lite-image"),
+      defaultImageFormat:
+        local.defaultImageFormat ||
+        ((native.defaultImageFormat === "jpeg" || native.defaultImageFormat === "webp"
+          ? native.defaultImageFormat
+          : "png") as StudioSettings["defaultImageFormat"]),
+      defaultQuality:
+        Number.isFinite(local.defaultQuality) && local.defaultQuality > 0
+          ? local.defaultQuality
+          : native.defaultQuality || 90,
+      companionServerUrl: local.companionServerUrl?.trim()
+        ? normalizeCompanionServerUrl(local.companionServerUrl)
+        : normalizeCompanionServerUrl(native.companionServerUrl),
+    };
+
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(merged));
+    } catch {
+      // ignore storage errors
+    }
+    return merged;
+  } catch {
+    return local;
+  }
+}
+
 export function loadSettings(): StudioSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -255,6 +304,7 @@ export function loadSettings(): StudioSettings {
 export async function saveSettings(settings: StudioSettings): Promise<void> {
   const normalized: StudioSettings = {
     ...settings,
+    geminiApiKey: settings.geminiApiKey.trim(),
     companionServerUrl: normalizeCompanionServerUrl(settings.companionServerUrl),
   };
   localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
@@ -314,6 +364,55 @@ export function clearExportHistory(): void {
   localStorage.removeItem(HISTORY_STORAGE_KEY);
 }
 
+export type AiErrorCode =
+  | "MISSING_API_KEY"
+  | "INVALID_API_KEY"
+  | "PERMISSION_DENIED"
+  | "QUOTA_EXHAUSTED"
+  | "MODEL_NOT_FOUND"
+  | "NETWORK"
+  | "AI_ERROR";
+
+export class AiBridgeError extends Error {
+  code?: AiErrorCode | string;
+  constructor(message: string, code?: AiErrorCode | string) {
+    super(message);
+    this.name = "AiBridgeError";
+    this.code = code;
+  }
+}
+
+export function isAiSettingsError(err: unknown): boolean {
+  if (err instanceof AiBridgeError) {
+    return (
+      err.code === "MISSING_API_KEY" ||
+      err.code === "INVALID_API_KEY" ||
+      err.code === "PERMISSION_DENIED" ||
+      err.code === "QUOTA_EXHAUSTED" ||
+      err.code === "MODEL_NOT_FOUND"
+    );
+  }
+  const msg = (err instanceof Error ? err.message : String(err || "")).toLowerCase();
+  return (
+    msg.includes("kode api") ||
+    msg.includes("api key") ||
+    msg.includes("pengaturan ai") ||
+    msg.includes("kuota") ||
+    msg.includes("penagihan")
+  );
+}
+
+function parseRustAiError(err: unknown): AiBridgeError {
+  const raw = extractErrorText(err);
+  const match = /^(MISSING_API_KEY|INVALID_API_KEY|PERMISSION_DENIED|QUOTA_EXHAUSTED|MODEL_NOT_FOUND|NETWORK|AI_EMPTY_IMAGE|AI_ERROR):\s*(.+)$/s.exec(
+    raw
+  );
+  if (match) {
+    return new AiBridgeError(match[2].trim(), match[1]);
+  }
+  return new AiBridgeError(raw);
+}
+
 function buildAiHeaders(): Record<string, string> {
   const settings = loadSettings();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -323,24 +422,186 @@ function buildAiHeaders(): Record<string, string> {
   return headers;
 }
 
-export async function testAiConnection(): Promise<{ ok: boolean; message: string; source?: string }> {
-  const settings = loadSettings();
-  if (isStandaloneApkWithoutServer()) {
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new AiBridgeError(
+        "Permintaan AI habis waktu di jaringan saat ini. Coba lagi dengan koneksi yang stabil.",
+        "NETWORK"
+      );
+    }
+    throw new AiBridgeError(
+      `Gagal terhubung ke layanan AI (${extractErrorText(err)}).`,
+      "NETWORK"
+    );
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function prepareImageForAi(
+  imageBase64: string,
+  mimeType: string | undefined,
+  purpose: "analysis" | "image-edit"
+): Promise<{ imageBase64: string; mimeType: string }> {
+  const fallbackMime = mimeType || "image/jpeg";
+  if (!imageBase64 || typeof document === "undefined") {
+    return { imageBase64, mimeType: fallbackMime };
+  }
+
+  const isMobileUa =
+    typeof navigator !== "undefined" && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+  const maxDim = purpose === "analysis" ? 1600 : isMobileUa ? 1536 : 2048;
+  const maxRawLength = purpose === "analysis" ? 750_000 : 1_400_000;
+  const dataUrl = imageBase64.startsWith("data:")
+    ? imageBase64
+    : `data:${fallbackMime};base64,${imageBase64}`;
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("decode_failed"));
+      el.src = dataUrl;
+    });
+
+    const natW = img.naturalWidth || 0;
+    const natH = img.naturalHeight || 0;
+    if (natW <= 0 || natH <= 0) {
+      return { imageBase64, mimeType: fallbackMime };
+    }
+
+    const longest = Math.max(natW, natH);
+    if (longest <= maxDim && dataUrl.length <= maxRawLength) {
+      return { imageBase64: dataUrl, mimeType: fallbackMime };
+    }
+
+    const scale = Math.min(1, maxDim / longest);
+    const outW = Math.max(1, Math.round(natW * scale));
+    const outH = Math.max(1, Math.round(natH * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return { imageBase64, mimeType: fallbackMime };
+    }
+
+    ctx.drawImage(img, 0, 0, outW, outH);
+
+    // Preserve alpha channel only for image editing when transparency actually exists
+    let preservePng = false;
+    if (
+      purpose === "image-edit" &&
+      (fallbackMime.includes("png") || fallbackMime.includes("webp"))
+    ) {
+      try {
+        const pixels = ctx.getImageData(0, 0, outW, outH).data;
+        for (let i = 3; i < pixels.length; i += 16) {
+          if (pixels[i] < 250) {
+            preservePng = true;
+            break;
+          }
+        }
+      } catch {
+        preservePng = false;
+      }
+    }
+
+    const outMime = preservePng ? "image/png" : "image/jpeg";
+    const quality = purpose === "analysis" ? 0.86 : 0.92;
+    const optimizedUrl = preservePng
+      ? canvas.toDataURL("image/png")
+      : canvas.toDataURL("image/jpeg", quality);
+
+    canvas.width = 0;
+    canvas.height = 0;
+
     return {
-      ok: false,
-      message: "Fitur AI server membutuhkan Companion Server URL di Settings saat berjalan di APK mandiri.",
+      imageBase64: optimizedUrl,
+      mimeType: outMime,
     };
+  } catch {
+    return { imageBase64, mimeType: fallbackMime };
   }
-  const res = await fetch(buildApiUrl("/api/ai/health"), {
-    method: "POST",
-    headers: buildAiHeaders(),
-    body: JSON.stringify({ model: settings.preferredTextModel }),
-  });
-  const data = await parseJsonSafe<{ ok?: boolean; message?: string; source?: string }>(res, "AI connection check");
-  if (!res.ok) {
-    return { ok: false, message: data.message || "AI connection failed." };
+}
+
+export async function testAiConnection(): Promise<{
+  ok: boolean;
+  message: string;
+  source?: string;
+  code?: string;
+}> {
+  const settings = await hydrateSettingsFromNative();
+  const companionUrl = normalizeCompanionServerUrl(settings.companionServerUrl);
+
+  if (isTauriRuntime() && !companionUrl) {
+    try {
+      const res = await invokeTauri<{
+        ok: boolean;
+        message: string;
+        source?: string;
+        code?: string;
+      }>("gemini_ai_health", {
+        apiKey: settings.geminiApiKey.trim() || null,
+        model: settings.preferredTextModel,
+      });
+      return res;
+    } catch (err) {
+      const parsed = parseRustAiError(err);
+      return { ok: false, message: parsed.message, code: parsed.code };
+    }
   }
-  return { ok: true, message: data.message || "Connected.", source: data.source };
+
+  try {
+    const res = await fetchWithTimeout(
+      buildApiUrl("/api/ai/health", companionUrl),
+      {
+        method: "POST",
+        headers: buildAiHeaders(),
+        body: JSON.stringify({ model: settings.preferredTextModel }),
+      },
+      25_000
+    );
+    const data = await parseJsonSafe<{
+      ok?: boolean;
+      message?: string;
+      source?: string;
+      code?: string;
+    }>(res, "AI connection check");
+    if (!res.ok) {
+      return {
+        ok: false,
+        message: data.message || "Pengujian koneksi AI gagal.",
+        source: data.source,
+        code: data.code,
+      };
+    }
+    return { ok: true, message: data.message || "Terhubung.", source: data.source };
+  } catch (err) {
+    if (isTauriRuntime() && settings.geminiApiKey.trim().length > 8) {
+      const res = await invokeTauri<{
+        ok: boolean;
+        message: string;
+        source?: string;
+        code?: string;
+      }>("gemini_ai_health", {
+        apiKey: settings.geminiApiKey.trim(),
+        model: settings.preferredTextModel,
+      });
+      return res;
+    }
+    const parsed = err instanceof AiBridgeError ? err : new AiBridgeError(extractErrorText(err));
+    return { ok: false, message: parsed.message, code: parsed.code };
+  }
 }
 
 export async function requestAiAnalysis(params: {
@@ -350,19 +611,79 @@ export async function requestAiAnalysis(params: {
   mimeType?: string;
   fileMeta?: Record<string, unknown>;
 }): Promise<AiAnalysisResult> {
-  if (isStandaloneApkWithoutServer()) {
-    throw new Error("Smart AI Router membutuhkan Companion Server URL di Settings saat berjalan di APK mandiri.");
+  const settings = await hydrateSettingsFromNative();
+  const companionUrl = normalizeCompanionServerUrl(settings.companionServerUrl);
+
+  const preparedImage = params.imageBase64
+    ? await prepareImageForAi(params.imageBase64, params.mimeType, "analysis")
+    : undefined;
+
+  if (isTauriRuntime() && !companionUrl) {
+    try {
+      return await invokeTauri<AiAnalysisResult>("gemini_ai_analyze", {
+        payload: {
+          apiKey: settings.geminiApiKey.trim() || null,
+          model: settings.preferredTextModel,
+          prompt: params.prompt,
+          contextTool: params.contextTool,
+          imageBase64: preparedImage?.imageBase64 || null,
+          mimeType: preparedImage?.mimeType || params.mimeType || null,
+          fileMeta: params.fileMeta || null,
+        },
+      });
+    } catch (err) {
+      throw parseRustAiError(err);
+    }
   }
-  const res = await fetch(buildApiUrl("/api/ai/analyze"), {
-    method: "POST",
-    headers: buildAiHeaders(),
-    body: JSON.stringify(params),
-  });
-  const data = await parseJsonSafe<AiAnalysisResult & { error?: string }>(res, "AI analysis");
-  if (!res.ok) {
-    throw new Error(data.error || "AI analysis failed.");
+
+  try {
+    const res = await fetchWithTimeout(
+      buildApiUrl("/api/ai/analyze", companionUrl),
+      {
+        method: "POST",
+        headers: buildAiHeaders(),
+        body: JSON.stringify({
+          ...params,
+          imageBase64: preparedImage?.imageBase64 ?? params.imageBase64,
+          mimeType: preparedImage?.mimeType ?? params.mimeType,
+          preferredModel: settings.preferredTextModel,
+        }),
+      },
+      45_000
+    );
+    const data = await parseJsonSafe<AiAnalysisResult & { error?: string; code?: string }>(
+      res,
+      "AI analysis"
+    );
+    if (!res.ok) {
+      throw new AiBridgeError(data.error || "Analisis AI gagal.", data.code);
+    }
+    return data as AiAnalysisResult;
+  } catch (err) {
+    if (
+      isTauriRuntime() &&
+      err instanceof AiBridgeError &&
+      err.code === "NETWORK" &&
+      settings.geminiApiKey.trim().length > 8
+    ) {
+      try {
+        return await invokeTauri<AiAnalysisResult>("gemini_ai_analyze", {
+          payload: {
+            apiKey: settings.geminiApiKey.trim(),
+            model: settings.preferredTextModel,
+            prompt: params.prompt,
+            contextTool: params.contextTool,
+            imageBase64: preparedImage?.imageBase64 || null,
+            mimeType: preparedImage?.mimeType || params.mimeType || null,
+            fileMeta: params.fileMeta || null,
+          },
+        });
+      } catch (nativeErr) {
+        throw parseRustAiError(nativeErr);
+      }
+    }
+    throw err;
   }
-  return data as AiAnalysisResult;
 }
 
 export async function requestAiImageEdit(params: {
@@ -372,26 +693,85 @@ export async function requestAiImageEdit(params: {
   prompt?: string;
   imageSize?: "1K" | "2K" | "4K";
 }): Promise<{ imageDataUrl: string; modelUsed: string; notes?: string }> {
-  if (isStandaloneApkWithoutServer()) {
-    throw new Error("AI Cloud Edit membutuhkan Companion Server URL di Settings saat berjalan di APK mandiri. Gunakan mode Crisp lokal di perangkat.");
+  const settings = await hydrateSettingsFromNative();
+  const companionUrl = normalizeCompanionServerUrl(settings.companionServerUrl);
+  const prepared = await prepareImageForAi(params.imageBase64, params.mimeType, "image-edit");
+
+  if (isTauriRuntime() && !companionUrl) {
+    try {
+      return await invokeTauri<{ imageDataUrl: string; modelUsed: string; notes?: string }>(
+        "gemini_ai_image_edit",
+        {
+          payload: {
+            apiKey: settings.geminiApiKey.trim() || null,
+            mode: params.mode,
+            imageBase64: prepared.imageBase64,
+            mimeType: prepared.mimeType,
+            prompt: params.prompt || null,
+            preferredModel: settings.preferredImageModel,
+            imageSize: params.imageSize || "1K",
+          },
+        }
+      );
+    } catch (err) {
+      throw parseRustAiError(err);
+    }
   }
-  const settings = loadSettings();
-  const res = await fetch(buildApiUrl("/api/ai/image-edit"), {
-    method: "POST",
-    headers: buildAiHeaders(),
-    body: JSON.stringify({
-      ...params,
-      preferredModel: settings.preferredImageModel,
-    }),
-  });
-  const data = await parseJsonSafe<{ imageDataUrl: string; modelUsed: string; notes?: string; error?: string }>(
-    res,
-    "AI image processing"
-  );
-  if (!res.ok) {
-    throw new Error(data.error || "AI image processing failed.");
+
+  try {
+    const res = await fetchWithTimeout(
+      buildApiUrl("/api/ai/image-edit", companionUrl),
+      {
+        method: "POST",
+        headers: buildAiHeaders(),
+        body: JSON.stringify({
+          ...params,
+          imageBase64: prepared.imageBase64,
+          mimeType: prepared.mimeType,
+          preferredModel: settings.preferredImageModel,
+        }),
+      },
+      90_000
+    );
+    const data = await parseJsonSafe<{
+      imageDataUrl: string;
+      modelUsed: string;
+      notes?: string;
+      error?: string;
+      code?: string;
+    }>(res, "AI image processing");
+    if (!res.ok) {
+      throw new AiBridgeError(data.error || "Pemrosesan gambar AI gagal.", data.code);
+    }
+    return data;
+  } catch (err) {
+    if (
+      isTauriRuntime() &&
+      err instanceof AiBridgeError &&
+      err.code === "NETWORK" &&
+      settings.geminiApiKey.trim().length > 8
+    ) {
+      try {
+        return await invokeTauri<{ imageDataUrl: string; modelUsed: string; notes?: string }>(
+          "gemini_ai_image_edit",
+          {
+            payload: {
+              apiKey: settings.geminiApiKey.trim(),
+              mode: params.mode,
+              imageBase64: prepared.imageBase64,
+              mimeType: prepared.mimeType,
+              prompt: params.prompt || null,
+              preferredModel: settings.preferredImageModel,
+              imageSize: params.imageSize || "1K",
+            },
+          }
+        );
+      } catch (nativeErr) {
+        throw parseRustAiError(nativeErr);
+      }
+    }
+    throw err;
   }
-  return data;
 }
 
 function buildDirectMediaFallback(url: string, platform: SocialPlatform): InspectedVideoInfo | null {

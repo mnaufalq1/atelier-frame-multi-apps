@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { MediaDropPrompt } from "../MediaDropPrompt";
 import { PhotoCropOverlay } from "./PhotoCropOverlay";
+import { useBodyScrollLock } from "../../hooks/useBodyScrollLock";
 import { generateSampleVideoMedia } from "../../data/samples";
 import {
   VIDEO_QUALITY_PRESETS,
@@ -276,6 +277,7 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({
   const [addingClip, setAddingClip] = useState(false);
 
   const [exportOpen, setExportOpen] = useState(false);
+  useBodyScrollLock(exportOpen);
   const [targetFormat, setTargetFormat] = useState<"mp4" | "webm" | "gif" | "wav">("mp4");
   const [qualityPreset, setQualityPreset] = useState<VideoQualityPreset>("seimbang");
   const [targetFps, setTargetFps] = useState<VideoExportFps>(30);
@@ -2124,12 +2126,13 @@ export const VideoStudio: React.FC<VideoStudioProps> = ({
       {/* Export Options Modal */}
       {exportOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#111214]/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-[#111214]/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 touch-none overscroll-none"
           onClick={() => !exporting && setExportOpen(false)}
         >
           <div
+            data-modal-scroll="true"
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-[#2A2E35] bg-[#181A1E] p-4 sm:p-5 space-y-4 shadow-2xl"
+            className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain touch-pan-y rounded-t-2xl sm:rounded-2xl border border-[#2A2E35] bg-[#181A1E] p-4 sm:p-5 space-y-4 shadow-2xl"
             style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}
           >
             <div className="flex items-center justify-between gap-3">

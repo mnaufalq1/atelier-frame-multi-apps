@@ -24,7 +24,13 @@ import {
   removeBackgroundNeural,
   renderBgEraserLocal,
 } from "../../services/imageEngine";
-import { formatBytes, requestAiImageEdit, triggerFileDownload } from "../../services/runtimeBridge";
+import {
+  formatBytes,
+  isAiSettingsError,
+  requestAiImageEdit,
+  triggerFileDownload,
+} from "../../services/runtimeBridge";
+import { AiErrorBanner } from "../AiErrorBanner";
 import { ExportJob, EditorExitGuard, ToolId, WorkspaceMedia } from "../../types/studio";
 
 interface BgEraserStudioProps {
@@ -32,6 +38,7 @@ interface BgEraserStudioProps {
   onMediaChange: (m: WorkspaceMedia | null) => void;
   onExportComplete: (job: ExportJob) => void;
   onSendToTool: (tool: ToolId, m: WorkspaceMedia) => void;
+  onOpenAiSettings?: () => void;
   registerExitGuard?: (guard: EditorExitGuard | null) => void;
   confirmIfDirty?: (action: () => void) => void;
 }
@@ -44,6 +51,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
   onMediaChange,
   onExportComplete,
   onSendToTool,
+  onOpenAiSettings,
   registerExitGuard,
   confirmIfDirty,
 }) => {
@@ -72,6 +80,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
   const [neuralProgress, setNeuralProgress] = useState<{ pct: number; label: string } | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorNeedsSettings, setErrorNeedsSettings] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
   // Canvas & History refs for manual brush/restore/wand
@@ -363,6 +372,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
   const handleAiCutout = async () => {
     setAiLoading(true);
     setError(null);
+    setErrorNeedsSettings(false);
     try {
       const res = await requestAiImageEdit({
         mode: "bg-eraser",
@@ -378,6 +388,7 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
       setHasUnsavedChanges(true);
       await loadCutoutIntoBuffers(media.dataUrl, alphaPng, true);
     } catch (err) {
+      setErrorNeedsSettings(isAiSettingsError(err));
       setError(err instanceof Error ? err.message : "Pemotongan AI gagal.");
     } finally {
       setAiLoading(false);
@@ -1014,7 +1025,13 @@ export const BgEraserStudio: React.FC<BgEraserStudioProps> = ({
           )}
         </div>
 
-        {error && <div className="p-2.5 rounded-lg bg-[#DC3E3E]/15 border border-[#DC3E3E]/40 text-xs text-[#F2F0EB]">{error}</div>}
+        {error && (
+          <AiErrorBanner
+            message={error}
+            showSettingsAction={errorNeedsSettings}
+            onOpenAiSettings={onOpenAiSettings}
+          />
+        )}
 
         <button
           type="button"

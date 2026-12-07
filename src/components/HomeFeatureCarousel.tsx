@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { SAMPLE_IMAGES, loadSampleAsWorkspaceMedia } from "../data/samples";
+import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import { ToolId, WorkspaceMedia } from "../types/studio";
 
 interface HomeFeatureCarouselProps {
@@ -147,6 +148,63 @@ async function buildStudioCutoutDataUrl(srcUrl: string): Promise<string | null> 
           tryEnqueue(x, y - 1);
         }
 
+        // Second pass: remove enclosed interior white islands (e.g. inside headphone arch & split strap)
+        const INTERIOR_HARD_THRESHOLD = 40;
+        const interiorVisited = new Uint8Array(w * h);
+        const component: number[] = [];
+
+        for (let start = 0; start < w * h; start++) {
+          if (visited[start] || interiorVisited[start] || data[start * 4 + 3] === 0) continue;
+          if (colorDist(start) > INTERIOR_HARD_THRESHOLD) continue;
+
+          component.length = 0;
+          let cHead = 0;
+          interiorVisited[start] = 1;
+          component.push(start);
+
+          while (cHead < component.length) {
+            const p = component[cHead++];
+            const x = p % w;
+            const y = (p - x) / w;
+            const neighbors = [
+              x + 1 < w ? p + 1 : -1,
+              x - 1 >= 0 ? p - 1 : -1,
+              y + 1 < h ? p + w : -1,
+              y - 1 >= 0 ? p - w : -1,
+            ];
+            for (const n of neighbors) {
+              if (n < 0 || visited[n] || interiorVisited[n] || data[n * 4 + 3] === 0) continue;
+              if (colorDist(n) <= INTERIOR_HARD_THRESHOLD) {
+                interiorVisited[n] = 1;
+                component.push(n);
+              }
+            }
+          }
+
+          if (component.length >= 60) {
+            for (const p of component) {
+              data[p * 4 + 3] = 0;
+              visited[p] = 1;
+              const x = p % w;
+              const y = (p - x) / w;
+              const neighbors = [
+                x + 1 < w ? p + 1 : -1,
+                x - 1 >= 0 ? p - 1 : -1,
+                y + 1 < h ? p + w : -1,
+                y - 1 >= 0 ? p - w : -1,
+              ];
+              for (const n of neighbors) {
+                if (n < 0 || visited[n] || data[n * 4 + 3] === 0) continue;
+                const d = colorDist(n);
+                if (d > INTERIOR_HARD_THRESHOLD && d <= SOFT_THRESHOLD) {
+                  const alphaFactor = (d - INTERIOR_HARD_THRESHOLD) / (SOFT_THRESHOLD - INTERIOR_HARD_THRESHOLD);
+                  data[n * 4 + 3] = Math.round(data[n * 4 + 3] * alphaFactor);
+                }
+              }
+            }
+          }
+        }
+
         ctx.putImageData(imgData, 0, 0);
         resolve(canvas.toDataURL("image/png"));
       } catch {
@@ -178,6 +236,7 @@ export const HomeFeatureCarousel: React.FC<HomeFeatureCarouselProps> = ({ onLaun
   const [slideDirection, setSlideDirection] = useState<1 | -1>(1);
   const [autoWipePct, setAutoWipePct] = useState(52);
   const [expandedOpen, setExpandedOpen] = useState(false);
+  useBodyScrollLock(expandedOpen);
   const [manualWipePct, setManualWipePct] = useState(50);
   const [cutoutUrl, setCutoutUrl] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -574,7 +633,7 @@ export const HomeFeatureCarousel: React.FC<HomeFeatureCarouselProps> = ({ onLaun
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0.08 : 0.18 }}
             onClick={() => setExpandedOpen(false)}
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center"
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center touch-none overscroll-none"
           >
             <motion.div
               initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
@@ -606,7 +665,7 @@ export const HomeFeatureCarousel: React.FC<HomeFeatureCarouselProps> = ({ onLaun
               </div>
 
               {/* Modal Body Visual */}
-              <div className="flex-1 min-h-0 overflow-y-auto">
+              <div data-modal-scroll="true" className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y">
                 {currentSlide.kind === "compare" ? (
                   <div
                     ref={modalDragRef}
@@ -641,29 +700,11 @@ export const HomeFeatureCarousel: React.FC<HomeFeatureCarouselProps> = ({ onLaun
 
               {/* Modal Footer Controls */}
               <div className="px-4 sm:px-5 py-3 border-t border-[#2A2E35] bg-[#14161A] flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => goToSlide(activeIndex - 1, -1)}
-                    aria-label="Slide sebelumnya"
-                    className="min-w-[44px] min-h-[44px] rounded-lg border border-[#2A2E35] bg-[#181A1E] hover:bg-[#202328] text-[#F2F0EB] flex items-center justify-center"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => goToSlide(activeIndex + 1, 1)}
-                    aria-label="Slide berikutnya"
-                    className="min-w-[44px] min-h-[44px] rounded-lg border border-[#2A2E35] bg-[#181A1E] hover:bg-[#202328] text-[#F2F0EB] flex items-center justify-center"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                  <span className="text-xs text-[#8E939E] hidden sm:inline pl-1">
-                    {currentSlide.kind === "compare"
-                      ? "Geser garis pemisah untuk membandingkan"
-                      : "Panduan 3 langkah mudah unduh video di Atelier Frame"}
-                  </span>
-                </div>
+                <span className="text-xs text-[#8E939E]">
+                  {currentSlide.kind === "compare"
+                    ? "Geser garis pemisah untuk membandingkan"
+                    : "Panduan 3 langkah mudah unduh video di Atelier Frame"}
+                </span>
 
                 <button
                   type="button"

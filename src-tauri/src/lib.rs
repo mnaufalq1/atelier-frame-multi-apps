@@ -2,11 +2,13 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use image::imageops::FilterType;
 use image::ImageFormat;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::fs;
 use std::io::Cursor;
 use std::path::PathBuf;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::process::Command;
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_atelier_media::AtelierMediaExt;
 
@@ -90,6 +92,47 @@ pub struct WhatsAppStickerPackResult {
     pub pack_id: String,
     pub pack_name: String,
     pub sticker_count: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiHealthResult {
+    pub ok: bool,
+    pub message: String,
+    pub source: Option<String>,
+    pub code: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiAnalyzePayload {
+    pub api_key: Option<String>,
+    pub model: Option<String>,
+    pub prompt: String,
+    pub context_tool: String,
+    pub image_base64: Option<String>,
+    pub mime_type: Option<String>,
+    pub file_meta: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiImageEditPayload {
+    pub api_key: Option<String>,
+    pub mode: String,
+    pub image_base64: String,
+    pub mime_type: String,
+    pub prompt: Option<String>,
+    pub preferred_model: Option<String>,
+    pub image_size: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiImageEditResult {
+    pub image_data_url: String,
+    pub model_used: String,
+    pub notes: String,
 }
 
 fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -817,6 +860,428 @@ async fn add_whatsapp_sticker_pack(
     }
 }
 
+fn resolve_native_gemini_key(app: &AppHandle, provided: Option<&str>) -> Option<String> {
+    if let Some(raw) = provided {
+        let trimmed = raw.trim();
+        if trimmed.len() > 8 {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Ok(saved) = load_studio_settings(app.clone()) {
+        let trimmed = saved.gemini_api_key.trim().to_string();
+        if trimmed.len() > 8 {
+            return Some(trimmed);
+        }
+    }
+    None
+}
+
+fn build_gemini_http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()
+        .map_err(|e| format!("NETWORK: Gagal menyiapkan koneksi HTTPS ({e})"))
+}
+
+fn map_gemini_http_error(status: reqwest::StatusCode, body_text: &str) -> (&'static str, String) {
+    let parsed_msg = serde_json::from_str::<serde_json::Value>(body_text)
+        .ok()
+        .and_then(|v| v.get("error").and_then(|e| e.get("message")).and_then(|m| m.as_str()).map(str::to_string))
+        .unwrap_or_else(|| body_text.trim().to_string());
+    let upper = parsed_msg.to_uppercase();
+    let code_num = status.as_u16();
+
+    if code_num == 400 || upper.contains("API_KEY_INVALID") || upper.contains("API KEY NOT VALID") {
+        return (
+            "INVALID_API_KEY",
+            "INVALID_API_KEY: Kode API Gemini tidak valid. Periksa kembali kode API Anda di Pengaturan AI.".to_string(),
+        );
+    }
+    if code_num == 403 || upper.contains("PERMISSION_DENIED") {
+        return (
+            "PERMISSION_DENIED",
+            "PERMISSION_DENIED: Kode API tidak memiliki izin atau akses penagihan untuk model ini. Periksa di Pengaturan AI.".to_string(),
+        );
+    }
+    if code_num == 429 || upper.contains("RESOURCE_EXHAUSTED") {
+        return (
+            "QUOTA_EXHAUSTED",
+            "QUOTA_EXHAUSTED: Batas penggunaan atau kuota kode API tercapai. Coba lagi sebentar atau pilih model Cepat.".to_string(),
+        );
+    }
+    if code_num == 404 || upper.contains("NOT_FOUND") {
+        return (
+            "MODEL_NOT_FOUND",
+            "MODEL_NOT_FOUND: Model AI tidak tersedia untuk kode API ini. Coba ganti model di Pengaturan AI.".to_string(),
+        );
+    }
+    let snippet: String = parsed_msg.chars().take(220).collect();
+    ("AI_ERROR", format!("AI_ERROR: Layanan AI merespons HTTP {code_num} ({snippet})."))
+}
+
+fn strip_markdown_json_fences(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(after_start) = trimmed.strip_prefix("```json").or_else(|| trimmed.strip_prefix("```")) {
+        if let Some(end_idx) = after_start.rfind("```") {
+            return after_start[..end_idx].trim();
+        }
+        return after_start.trim();
+    }
+    trimmed
+}
+
+#[tauri::command]
+async fn gemini_ai_health(
+    app: AppHandle,
+    api_key: Option<String>,
+    model: Option<String>,
+) -> Result<AiHealthResult, String> {
+    let key = match resolve_native_gemini_key(&app, api_key.as_deref()) {
+        Some(k) => k,
+        None => {
+            return Ok(AiHealthResult {
+                ok: false,
+                message: "Kode API Gemini belum diisi. Masukkan kode API penyedia AI di Pengaturan untuk menjalankan AI langsung di APK.".to_string(),
+                source: Some("missing_key".to_string()),
+                code: Some("MISSING_API_KEY".to_string()),
+            });
+        }
+    };
+
+    let valid_model = match model.as_deref() {
+        Some("gemini-4-neon") => "gemini-4-neon",
+        _ => "gemini-4-hydrogen",
+    };
+
+    let client = build_gemini_http_client(30)?;
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{valid_model}:generateContent"
+    );
+    let body = json!({
+        "contents": [{
+            "role": "user",
+            "parts": [{ "text": "Reply with exactly: OK" }]
+        }]
+    });
+
+    let resp = match client
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("x-goog-api-key", &key)
+        .header("User-Agent", "aistudio-build")
+        .json(&body)
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return Ok(AiHealthResult {
+                ok: false,
+                message: if e.is_timeout() {
+                    "Koneksi ke layanan AI habis waktu. Periksa koneksi internet perangkat Anda.".to_string()
+                } else {
+                    format!("Gagal menghubungi layanan AI: {e}")
+                },
+                source: Some("device-key".to_string()),
+                code: Some("NETWORK".to_string()),
+            });
+        }
+    };
+
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let (code, msg) = map_gemini_http_error(status, &text);
+        let clean_msg = msg
+            .split_once(": ")
+            .map(|(_, rest)| rest.to_string())
+            .unwrap_or(msg);
+        return Ok(AiHealthResult {
+            ok: false,
+            message: clean_msg,
+            source: Some("device-key".to_string()),
+            code: Some(code.to_string()),
+        });
+    }
+
+    Ok(AiHealthResult {
+        ok: true,
+        message: format!("Terhubung langsung ke penyedia AI Gemini menggunakan kode API perangkat ({valid_model})."),
+        source: Some("device-key".to_string()),
+        code: None,
+    })
+}
+
+#[tauri::command]
+async fn gemini_ai_analyze(
+    app: AppHandle,
+    payload: AiAnalyzePayload,
+) -> Result<serde_json::Value, String> {
+    let key = resolve_native_gemini_key(&app, payload.api_key.as_deref()).ok_or_else(|| {
+        "MISSING_API_KEY: Kode API Gemini belum diisi. Buka Pengaturan AI untuk memasukkan kode API Anda.".to_string()
+    })?;
+
+    let valid_model = match payload.model.as_deref() {
+        Some("gemini-4-neon") => "gemini-4-neon",
+        _ => "gemini-4-hydrogen",
+    };
+
+    let mut parts: Vec<serde_json::Value> = Vec::new();
+    if let Some(b64) = payload.image_base64.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let clean_b64 = b64.split(',').last().unwrap_or(b64);
+        let mime = payload
+            .mime_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("image/jpeg");
+        parts.push(json!({
+            "inlineData": {
+                "mimeType": mime,
+                "data": clean_b64
+            }
+        }));
+    }
+
+    let mut prompt_lines = vec![format!("Active studio context: {}.", payload.context_tool)];
+    if let Some(meta) = payload.file_meta {
+        prompt_lines.push(format!("File metadata: {}", meta));
+    }
+    prompt_lines.push(format!(
+        "User request: {}",
+        if payload.prompt.trim().is_empty() {
+            "Analyze this media and suggest optimal creative adjustments."
+        } else {
+            payload.prompt.trim()
+        }
+    ));
+    prompt_lines.push(
+        "Respond in concise, practical studio language. Pick the best matching toolId from: photo-hd, bg-eraser, photo-studio, photo-convert, wa-sticker, video-studio, video-convert, video-downloader, pdf-maker, file-optimizer.".to_string()
+    );
+    parts.push(json!({ "text": prompt_lines.join("\n") }));
+
+    let body = json!({
+        "systemInstruction": {
+            "parts": [{
+                "text": "You are a senior multimedia post-production engineer inside Atelier Frame (a desktop and mobile studio). Give crisp, actionable technical advice, accurate OCR extraction when asked, and realistic adjustment values."
+            }]
+        },
+        "contents": [{
+            "role": "user",
+            "parts": parts
+        }],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {
+                    "recommendedTool": { "type": "STRING" },
+                    "headline": { "type": "STRING" },
+                    "summary": { "type": "STRING" },
+                    "extractedText": { "type": "STRING" },
+                    "suggestedAdjustments": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "exposure": { "type": "NUMBER" },
+                            "contrast": { "type": "NUMBER" },
+                            "saturation": { "type": "NUMBER" },
+                            "warmth": { "type": "NUMBER" },
+                            "sharpness": { "type": "NUMBER" },
+                            "quality": { "type": "NUMBER" }
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    let client = build_gemini_http_client(45)?;
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{valid_model}:generateContent"
+    );
+
+    let resp = client
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("x-goog-api-key", &key)
+        .header("User-Agent", "aistudio-build")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                "NETWORK: Analisis AI habis waktu. Coba lagi dengan koneksi internet yang stabil.".to_string()
+            } else {
+                format!("NETWORK: Gagal terhubung ke layanan AI ({e}).")
+            }
+        })?;
+
+    let status = resp.status();
+    let resp_text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let (_, msg) = map_gemini_http_error(status, &resp_text);
+        return Err(msg);
+    }
+
+    let root: serde_json::Value = serde_json::from_str(&resp_text)
+        .map_err(|e| format!("AI_ERROR: Respons AI tidak dapat dibaca ({e})."))?;
+
+    let raw_text = root
+        .pointer("/candidates/0/content/parts")
+        .and_then(|p| p.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.get("text").and_then(|t| t.as_str()))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+
+    let clean_json = strip_markdown_json_fences(&raw_text);
+    if clean_json.is_empty() {
+        return Err("AI_ERROR: Layanan AI tidak mengembalikan hasil analisis.".to_string());
+    }
+
+    serde_json::from_str::<serde_json::Value>(clean_json)
+        .map_err(|e| format!("AI_ERROR: Format analisis AI tidak valid ({e})."))
+}
+
+#[tauri::command]
+async fn gemini_ai_image_edit(
+    app: AppHandle,
+    payload: AiImageEditPayload,
+) -> Result<AiImageEditResult, String> {
+    let key = resolve_native_gemini_key(&app, payload.api_key.as_deref()).ok_or_else(|| {
+        "MISSING_API_KEY: Kode API Gemini belum diisi. Buka Pengaturan AI untuk memasukkan kode API Anda.".to_string()
+    })?;
+
+    let trimmed_b64 = payload.image_base64.trim();
+    if trimmed_b64.is_empty() {
+        return Err("Data gambar sumber diperlukan.".to_string());
+    }
+    let clean_b64 = trimmed_b64.split(',').last().unwrap_or(trimmed_b64);
+    let mime = if payload.mime_type.trim().is_empty() {
+        "image/jpeg"
+    } else {
+        payload.mime_type.trim()
+    };
+
+    let valid_model = match payload.preferred_model.as_deref() {
+        Some("gemini-nano-banana-2.1") => "gemini-nano-banana-2.1",
+        Some("gemini-3-pro-image") => "gemini-3-pro-image",
+        _ => "gemini-3.1-flash-lite-image",
+    };
+
+    let task_prompt = match payload.prompt.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => custom.to_string(),
+        None => match payload.mode.as_str() {
+            "bg-eraser" => "Isolate the primary foreground subject cleanly with crisp hair and edge fidelity, completely removing the original background and placing the subject onto a pure solid #FFFFFF studio backdrop with zero cast shadows so it can be cleanly matted.".to_string(),
+            "wa-sticker" => "Isolate the main subject cleanly as an expressive sticker-ready cutout on a pure solid white background, enhancing clarity and vibrant edges.".to_string(),
+            _ => "Upscale and restore this photograph to crisp high-definition clarity: sharpen micro-details, skin/fabric/surface textures, remove compression artifacts and noise while strictly preserving the exact composition, colors, and identity of the original image.".to_string(),
+        },
+    };
+
+    let mut body = json!({
+        "contents": [{
+            "role": "user",
+            "parts": [
+                {
+                    "inlineData": {
+                        "mimeType": mime,
+                        "data": clean_b64
+                    }
+                },
+                { "text": task_prompt }
+            ]
+        }]
+    });
+
+    if valid_model == "gemini-nano-banana-2.1" {
+        let size = match payload.image_size.as_deref() {
+            Some("2K") => "2K",
+            Some("4K") => "4K",
+            _ => "1K",
+        };
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert(
+                "generationConfig".to_string(),
+                json!({
+                    "imageConfig": {
+                        "imageSize": size
+                    }
+                }),
+            );
+        }
+    }
+
+    let client = build_gemini_http_client(90)?;
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{valid_model}:generateContent"
+    );
+
+    let resp = client
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("x-goog-api-key", &key)
+        .header("User-Agent", "aistudio-build")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                "NETWORK: Pemrosesan gambar AI habis waktu. Coba gunakan foto lebih kecil atau jaringan internet yang lebih stabil.".to_string()
+            } else {
+                format!("NETWORK: Gagal terhubung ke layanan AI ({e}).")
+            }
+        })?;
+
+    let status = resp.status();
+    let resp_text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let (_, msg) = map_gemini_http_error(status, &resp_text);
+        return Err(msg);
+    }
+
+    let root: serde_json::Value = serde_json::from_str(&resp_text)
+        .map_err(|e| format!("AI_ERROR: Respons gambar AI tidak dapat dibaca ({e})."))?;
+
+    let mut output_data_url: Option<String> = None;
+    let mut notes = String::new();
+
+    if let Some(parts) = root.pointer("/candidates/0/content/parts").and_then(|p| p.as_array()) {
+        for part in parts {
+            if let Some(inline) = part.get("inlineData").or_else(|| part.get("inline_data")) {
+                if let Some(data) = inline.get("data").and_then(|d| d.as_str()) {
+                    let out_mime = inline
+                        .get("mimeType")
+                        .or_else(|| inline.get("mime_type"))
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("image/png");
+                    output_data_url = Some(format!("data:{out_mime};base64,{data}"));
+                }
+            } else if let Some(txt) = part.get("text").and_then(|t| t.as_str()) {
+                notes.push_str(txt);
+            }
+        }
+    }
+
+    let image_data_url = output_data_url.ok_or_else(|| {
+        let trimmed_notes = notes.trim();
+        if trimmed_notes.is_empty() {
+            "AI_EMPTY_IMAGE: Model AI tidak mengembalikan gambar hasil. Coba foto lain atau gunakan mesin lokal.".to_string()
+        } else {
+            format!("AI_EMPTY_IMAGE: {trimmed_notes}")
+        }
+    })?;
+
+    Ok(AiImageEditResult {
+        image_data_url,
+        model_used: valid_model.to_string(),
+        notes: notes.trim().to_string(),
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -837,7 +1302,10 @@ pub fn run() {
             transcode_video_base64,
             check_app_permissions,
             request_app_permissions,
-            add_whatsapp_sticker_pack
+            add_whatsapp_sticker_pack,
+            gemini_ai_health,
+            gemini_ai_analyze,
+            gemini_ai_image_edit
         ])
         .run(tauri::generate_context!())
         .expect("error while running Atelier Frame");
